@@ -23,8 +23,9 @@ async function main() {
     throw new Error("No operational resource found.");
   }
 
-  // Pick a far-future test date (30 days out) so repeated runs never disturb today's demo grid
-  const future = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+  // Pick a unique future date/hour (30..394 days out) so repeated runs never collide with prior runs
+  const dayOffset = 30 + (process.env.RUN_ID ? Number(process.env.RUN_ID) : Math.floor(Math.random() * 365));
+  const future = new Date(Date.now() + dayOffset * 24 * 60 * 60 * 1000);
   const yyyy = future.getUTCFullYear();
   const mm = String(future.getUTCMonth() + 1).padStart(2, "0");
   const dd = String(future.getUTCDate()).padStart(2, "0");
@@ -77,6 +78,16 @@ async function main() {
   if (winners.length !== 1 || conflicts.length !== CONCURRENCY - 1 || unexpected.length > 0) {
     console.error("FAIL: Expected exactly 1 winner and N-1 SQLSTATE 23P01 conflicts.");
     process.exit(1);
+  }
+
+  // Release the winning test slot so repeated runs leave the database spotless
+  const winnerId = winners[0].body?.booking?.id;
+  if (winnerId) {
+    await fetch(`${BASE_URL}/api/bookings/${winnerId}/transition`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ targetStatus: "cancelled", reason: "test:race cleanup" }),
+    }).catch(() => {});
   }
 
   console.log("PASS: PostgreSQL EXCLUDE USING gist prevented every overlapping write.");
