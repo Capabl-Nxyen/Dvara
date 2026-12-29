@@ -4,18 +4,34 @@
 
 SlotLock replaces paper forms, email chains, and WhatsApp follow-ups for **booking a lecture-hall classroom for a club or student event — from request through faculty approval, key pickup at Security Desk, and room-condition return**.
 
-Modelled on the real **Form for Room booking** workflow: student, roll number, department, room, date and time, purpose, mandatory faculty-in-charge recommendation, ID-card key handover at Security Desk, and penalties when a room is returned dirty or a key is lost.
+| Desktop room register (1366 px) | Student key-tag pass (360 px) | Public door sign (`/room/LH-3`) |
+| :---: | :---: | :---: |
+| ![Room register on laptop](docs/screens/after/home-1366.png) | ![Room booking pass on phone](docs/screens/after/bookings-360.png) | ![Public classroom door sign](docs/screens/after/door-lh3-1366.png) |
 
 ---
 
-## 1. Rooms & Roles
+## For Judges
+
+Open the live link and follow the slim **guide strip** right under the top demo bar:
+
+> **Try the whole flow:** `1 Request a room` → `2 Approve it` → `3 Give the key` → `4 Take it back`
+
+Each step switches to the right demo persona (Step 2 switches to the **exact faculty member named in your request**; Step 3 uses your booking if its pickup window is open, otherwise the seeded `LH-5` sample and says which). You can close the strip and bring it back from **Show guide** in the footer.
+
+- **Sample data refresh:** Demo fixtures are relative strictly to `now()` and automatically reset on the first request of a new IST day **or after 60 idle minutes** (under a PostgreSQL advisory lock). `POST /api/admin/reset-demo` remains strictly admin-only (`DEMO_MODE === 'true'` + admin session).
+- **Door sign (no login, read-only):** Open `/room/LH-3` (or click **Door sign** inside any room's request panel) to see a large status headline (`Free until 10:00 pm`, `In use until ...`, `Blocked until ...`) and today's next 3 bookings (time and purpose only — zero names, roll numbers, or emails).
+- **Edge-case proofs:** Click **Edge-case lab** in the footer (`/lab`) to fire real overlap races (`23P01`), quota races (`SELECT ... FOR UPDATE`), 5-wrong-code key lockout + admin reissue, lazy no-show release, and cost estimates against live Postgres.
+
+---
+
+## 1. Rooms & Demo Personas
 
 **7 lecture-hall rooms** (synthetic demo inventory):
 `LH-1` (120, projector) · `LH-2` (120, projector) · `LH-3` (60, projector) · `LH-4` (60) · `LH-5` (40, projector) · `LH-6` (40) · `Seminar Hall` (200, projector)
 
-**4 demo roles** (1-tap switcher in top bar, synthetic `@example.org` emails only):
+**5 demo personas** (1-tap **Switch** in the top bar; synthetic `@example.org` emails only):
 - **Student:** `student@example.org` (*Aarav Kulkarni*, `CS23BTECH1101`)
-- **Faculty in charge:** `faculty@example.org` (*Dr. Kavita Rao*) — sees **only** requests naming her *(a second faculty `faculty2@example.org` is seeded to prove isolation)*
+- **Faculty in charge:** `faculty@example.org` (*Dr. Kavita Rao*) and `faculty2@example.org` (*Dr. Rohan Menon*) — each sees **only** requests naming them
 - **Security desk:** `security@example.org`
 - **Admin:** `admin@example.org` (*Room Office*)
 
@@ -23,16 +39,16 @@ Modelled on the real **Form for Room booking** workflow: student, roll number, d
 
 ## 2. The End-to-End Workflow
 
-1. **Request (`held`):** Student taps a room or free-range chip on the 8 am–10 pm ribbon, fills purpose/faculty/roll no/AV, sees live **cost estimate**, and submits. Approval hold expires after **24 h or 2 h before start**, whichever is sooner.
-2. **Faculty approval (`confirmed` or `rejected`):** Faculty sees only requests naming them. Student sees countdown + `wa.me` / `mailto:` **Nudge** link (deep-linking to `/requests?focus=<id>`, requiring faculty login).
-3. **Key custody (`key_out` → `returned`):** Approval issues a **6-digit key code** valid from `start - 15 min` to `start + 20 min`. At `/desk`, Security enters the code on a numeric keypad:
+1. **Request (`held`):** Student taps a room row or free-range chip on the 8 am–10 pm ribbon, fills purpose/faculty/roll no/AV, sees live **cost estimate**, and submits. Approval hold expires at `min(start, max(requested + 30 min, min(requested + 24 h, start - 2 h)))`.
+2. **Faculty approval (`confirmed` or `rejected`):** Faculty sees only requests naming them. Student sees time remaining + `wa.me` / `mailto:` **Nudge** links to `/requests?focus=<id>` (requiring faculty login).
+3. **Key custody (`key_out` → `returned`):** Approval issues a **6-digit key code** valid from `start - 15 min` to `start + 20 min`. At `/desk`, Security uses the touch or physical keyboard numeric keypad:
    - **5 wrong codes** lock the code (Admin can reissue).
    - **No pickup 20 min after start** → lazily marked `no_show`, slot freed, **1 strike** issued.
    - **Not back 15 min after end** → flagged **Overdue** and warns the next booking for that room.
-   - **Take key back** records room condition: `Fine` / `Not cleaned` / `Damaged` (+ optional note). Dirty or damaged returns issue a strike automatically.
+   - **Take key back** records room condition: `Fine` / `Not cleaned` / `Damaged` (+ optional note).
 4. **Guardrails:**
    - **Max 2 open requests per student**, enforced after `SELECT ... FOR UPDATE` on the `users` row inside the insert transaction.
-   - **3 strikes in 30 days** pauses new requests for 7 days. Admin can clear a strike with a reason (audit-logged).
+   - **3 strikes in 30 days** pause new requests for **7 days after the 3rd (latest) strike**. Admin can clear a strike with a reason (audit-logged).
    - `POST /api/admin/reset-demo` requires **`DEMO_MODE === 'true'` AND an admin session**.
 5. **Cost estimate** (`src/lib/cost.ts`, labelled `estimate`):
    - **Working days:** hours after 5 pm IST × ₹217 (attender) + ₹317/hr if AV needed.
@@ -47,24 +63,17 @@ Modelled on the real **Form for Room booking** workflow: student, roll number, d
 
 ## 3. Screens
 
-- **`/` (Rooms):** 7-day strip, rooms as rows, 8 am–10 pm ribbon with patterns + words (`Free`, `Pending`, `Booked`, `Blocked`), free-range chips, and bottom request sheet with 30-min steppers and live cost estimate.
-- **`/bookings` (My bookings):** Standing summary (`open requests x/2`, `strikes x/3`), room pass with 56 px room number, 4-step progress line, brass key code, `.ics` calendar export (30-min reminder), nudge buttons, and overdue warnings.
-- **`/requests` (Faculty):** Pending requests naming the logged-in faculty member, with Approve and Reject (reason choices).
-- **`/desk` (Security):** High-legibility handover list, touch numeric keypad, and full-width `Give key` / `Take key back` buttons.
+- **`/` (Rooms):** 7-day strip fitting on laptop without scrolling, room rows with 8 am–10 pm pattern + word ribbons, free-range chips, sticky 400 px request panel on laptop / bottom sheet on phone.
+- **`/bookings` (My bookings):** Standing summary (`open requests x/2`, `strikes x/3`), 2-column room passes (`max-w-[420px]`) with 56 px room number, 4-step progress line, brass key code, `.ics` export (UTC `DTSTART` + 30-min alarm), nudge buttons, overdue warnings, and strike reason/note.
+- **`/requests` (Faculty):** One row per pending request naming the logged-in faculty member, with right-aligned `Approve` and `Reject` (preset reason choices).
+- **`/desk` (Security):** Split handovers left / numeric keypad right (supports physical `0–9`, `Backspace`, `Enter`, `Esc`), full-width `Give key` / `Take key back` buttons.
 - **`/admin` (Room Office):** Locked key reissue, strike clearing with reason, room maintenance blocking, `Reset demo data`, and immutable audit log.
-- **`/lab` (footer link only):** Live interactive checks for overlap race, quota race, key lockout/reissue, lazy no-show release, lazy expiry, and cost estimate.
+- **`/room/[slug]` (Door sign):** No-login read-only hallway status display; refreshes every 30 s while visible, stops after 30 min with `Tap to refresh`.
+- **`/lab` (footer link only):** Live interactive edge-case proofs against PostgreSQL.
 
 ---
 
-## 4. Architecture & Docs
-
-- **Stack:** Next.js 15.5.31 (App Router, TypeScript), Tailwind CSS v4, Atkinson Hyperlegible Next (`next/font/google`), PostgreSQL (`pg` + `btree_gist`), Zod. Zero extra dependencies.
-- **Design decisions:** See [docs/DECISIONS.md](docs/DECISIONS.md) (6 decisions, trade-offs, and 10× failure modes).
-- **Project report:** See [docs/PROJECT_REPORT.md](docs/PROJECT_REPORT.md).
-
----
-
-## 5. Strike Rules
+## 4. Strike Rules
 
 Exactly **3 events** issue a strike (visible on the student's pass with reason and desk note):
 1. **No-show** — approved booking whose key is not picked up within 20 min of start.
@@ -72,6 +81,14 @@ Exactly **3 events** issue a strike (visible on the student's pass with reason a
 3. **Damaged** — key returned with room condition `Damaged`.
 
 No strike is issued on `Fine` returns, cancellations, faculty rejections, approval expiry, maintenance displacement, or wrong-code lockouts. **3 uncleared strikes in 30 days** pause new requests for **7 days after the 3rd (latest) strike**. Admin can clear a strike with a reason (audit-logged).
+
+---
+
+## 5. Architecture & Design Decisions
+
+- **Stack:** Next.js 15.5.31 (App Router, TypeScript), Tailwind CSS v4, Atkinson Hyperlegible Next (`next/font/google`), PostgreSQL (`pg` + `btree_gist`), Zod. Zero extra dependencies.
+- **Decisions & 10× scaling:** See [docs/DECISIONS.md](docs/DECISIONS.md) (8 decisions, trade-offs, and failure modes).
+- **Project report:** See [docs/PROJECT_REPORT.md](docs/PROJECT_REPORT.md).
 
 ---
 
@@ -85,8 +102,6 @@ npm install
 npm run db:setup             # Applies schema.sql + 7-room relative-to-now seed.sql
 npm run dev                  # Open http://localhost:3000 (or add -p 3005)
 ```
-
-*(Note: in `DEMO_MODE=true`, the first request of a new IST day automatically refreshes demo fixtures under an advisory lock. `POST /api/admin/reset-demo` always requires `DEMO_MODE=true` AND an admin session.)*
 
 ### Tests
 ```bash
@@ -116,7 +131,7 @@ BASE_URL=http://localhost:3005 node scripts/walk-workflow.mjs
 - **Atkinson Hyperlegible Next** font by Braille Institute (SIL Open Font License 1.1)
 
 ### AI Tools Used
-- **Google Antigravity (Gemini Helium)** — generated and refined the application code, PostgreSQL schema, API routes, mobile-first UI, unit/integration test scripts, and documentation drafts.
+- **Google Antigravity (Gemini Helium)** — generated and refined the application code, PostgreSQL schema, API routes, mobile-first and laptop UI, unit/integration test scripts, and documentation drafts.
 - **Claude** — used for planning and review prompts.
 
 All database invariants, concurrency guarantees, and workflow rules are enforced deterministically in PostgreSQL/TypeScript and verified via automated unit tests, live concurrency tests, and the 11-step HTTP walkthrough.
