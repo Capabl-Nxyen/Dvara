@@ -1,34 +1,50 @@
 import { z } from "zod";
 
 export const demoLoginSchema = z.object({
-  role: z.enum(["student", "club_rep", "admin"]),
+  role: z.enum(["student", "faculty", "security", "admin"]),
 });
 
-export const createBookingSchema = z
+export const createRoomRequestSchema = z
   .object({
-    resourceIds: z.array(z.string().uuid()).min(1, "Select at least one resource").max(4),
+    roomId: z.string().uuid(),
     startsAt: z.string().datetime({ offset: true }),
     endsAt: z.string().datetime({ offset: true }),
-    purpose: z.string().trim().min(3, "Enter a brief purpose").max(120),
-    teamTag: z.string().trim().max(48).optional().nullable(),
-    mode: z.enum(["confirmed", "held"]).default("confirmed"),
-    holdMinutes: z.number().int().min(-60).max(180).optional(),
+    purpose: z.string().trim().min(3, "Enter a short purpose for the booking.").max(140),
+    facultyId: z.string().uuid("Select a faculty in charge."),
+    rollNo: z.string().trim().min(3, "Enter your roll number.").max(32),
+    department: z.string().trim().min(2, "Enter your department.").max(64),
+    avNeeded: z.boolean().default(false),
     idempotencyKey: z.string().trim().min(4).max(120).optional(),
-    runOpportunisticSweep: z.boolean().optional().default(true),
   })
   .refine((d) => new Date(d.endsAt).getTime() > new Date(d.startsAt).getTime(), {
-    message: "End time must be after start time (half-open [start, end) interval).",
+    message: "End time must be after start time.",
     path: ["endsAt"],
   });
 
-export const transitionBookingSchema = z.object({
-  targetStatus: z.enum(["confirmed", "checked_in", "cancelled", "no_show"]),
+export const facultyDecisionSchema = z.object({
+  decision: z.enum(["approve", "reject"]),
   reason: z.string().trim().max(200).optional(),
+});
+
+export const giveKeySchema = z.object({
+  bookingId: z.string().uuid(),
+  code: z.string().regex(/^\d{6}$/, "Enter the 6-digit key code."),
+});
+
+export const returnKeySchema = z.object({
+  bookingId: z.string().uuid(),
+  condition: z.enum(["fine", "not_cleaned", "damaged"]),
+  note: z.string().trim().max(240).optional(),
+});
+
+export const clearStrikeSchema = z.object({
+  strikeId: z.string().uuid(),
+  reason: z.string().trim().min(3, "Provide a reason to clear this strike.").max(200),
 });
 
 export const maintenanceBlockSchema = z
   .object({
-    resourceId: z.string().uuid(),
+    roomId: z.string().uuid(),
     startsAt: z.string().datetime({ offset: true }),
     endsAt: z.string().datetime({ offset: true }),
     reason: z.string().trim().min(3).max(160),
@@ -40,3 +56,10 @@ export const maintenanceBlockSchema = z
   });
 
 export const dateQuerySchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Date must be YYYY-MM-DD");
+
+export const REJECT_REASONS = [
+  "Academic event clash",
+  "Purpose needs clearer details",
+  "Try a smaller room",
+  "AV support unavailable",
+] as const;

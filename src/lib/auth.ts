@@ -12,10 +12,13 @@ function sign(payload: string): string {
   return crypto.createHmac("sha256", getSecret()).update(payload).digest("base64url");
 }
 
+function isValidRole(role: string): role is UserRole {
+  return role === "student" || role === "faculty" || role === "security" || role === "admin";
+}
+
 function verify(token: string): UserRole | null {
   const [role, sig] = token.split(".");
-  if (!role || !sig) return null;
-  if (role !== "student" && role !== "club_rep" && role !== "admin") return null;
+  if (!role || !sig || !isValidRole(role)) return null;
 
   const expected = sign(role);
   const sigBuf = Buffer.from(sig);
@@ -25,8 +28,9 @@ function verify(token: string): UserRole | null {
   return role;
 }
 
+/** Strict check required for demo reset and demo login endpoints. */
 export function isDemoModeEnabled(): boolean {
-  return process.env.DEMO_MODE !== "false";
+  return process.env.DEMO_MODE === "true";
 }
 
 export function encodeSessionCookie(role: UserRole): string {
@@ -40,8 +44,6 @@ export async function getCurrentUser(): Promise<SessionUser> {
     const role = verify(raw);
     if (role) return DEMO_USERS[role];
   }
-  // In hackathon demo mode, default smoothly to the sample Student persona
-  // so judges can interact immediately without a sign-up wall.
   return DEMO_USERS.student;
 }
 

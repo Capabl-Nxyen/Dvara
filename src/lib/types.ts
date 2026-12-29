@@ -1,57 +1,62 @@
-export type UserRole = "student" | "club_rep" | "admin";
-
-export type ResourceCategory = "sports" | "room" | "lab_equipment";
+export type UserRole = "student" | "faculty" | "security" | "admin";
 
 export type BookingStatus =
   | "held"
   | "confirmed"
-  | "checked_in"
-  | "cancelled"
+  | "rejected"
   | "expired"
+  | "cancelled"
+  | "key_out"
   | "no_show"
+  | "displaced"
+  | "returned"
   | "maintenance";
+
+export type RoomCondition = "fine" | "not_cleaned" | "damaged";
+
+export const BLOCKING_STATUSES: readonly BookingStatus[] = [
+  "held",
+  "confirmed",
+  "key_out",
+  "maintenance",
+] as const;
 
 export interface SessionUser {
   id: string;
   email: string;
   fullName: string;
+  rollNo: string | null;
   role: UserRole;
   department: string;
 }
 
-export interface Resource {
+export interface FacultySummary {
+  id: string;
+  fullName: string;
+  email: string;
+  department: string;
+}
+
+export interface Room {
   id: string;
   slug: string;
   name: string;
-  category: ResourceCategory;
   locationLabel: string;
-  description: string;
-  capacityLabel: string;
+  capacity: number;
+  hasProjector: boolean;
   bufferMinutes: number;
-  maxDurationMinutes: number;
   isOperational: boolean;
   statusNote: string | null;
-  isAddOn: boolean;
 }
 
-export interface AllocationView {
-  id: string;
-  bookingId: string;
-  resourceId: string;
-  resourceName: string;
-  resourceSlug: string;
-  startsAt: string;
-  endsAt: string;
-  effectiveUntil: string;
-  bufferMinutes: number;
-  status: BookingStatus;
-  purpose: string;
-  teamTag: string | null;
-  userId: string;
-  userName: string;
-  userRole: UserRole;
-  holdExpiresAt: string | null;
-  isExpiredHold: boolean;
+export interface CostBreakdown {
+  isWeekend: boolean;
+  billableDays: number;
+  afterFiveHours: number;
+  attenderCharge: number;
+  avCharge: number;
+  totalInr: number;
+  summary: string;
 }
 
 export interface FreeSlot {
@@ -60,33 +65,97 @@ export interface FreeSlot {
   label: string;
 }
 
+export interface RoomAllocationView {
+  id: string;
+  bookingId: string;
+  roomId: string;
+  roomName: string;
+  startsAt: string;
+  endsAt: string;
+  effectiveUntil: string;
+  status: BookingStatus;
+  purpose: string;
+  userId: string;
+  userName: string;
+  rollNo: string | null;
+  department: string;
+  facultyId: string | null;
+  facultyName: string | null;
+  holdExpiresAt: string | null;
+  isOverdue: boolean;
+}
+
+export interface RoomRibbonData {
+  room: Room;
+  allocations: RoomAllocationView[];
+  freeRanges: FreeSlot[];
+  nextFreeHour: FreeSlot | null;
+}
+
 export interface BookingView {
   id: string;
+  roomId: string;
+  roomName: string;
+  roomLocation: string;
+  roomCapacity: number;
+  roomHasProjector: boolean;
   userId: string;
   userName: string;
   userEmail: string;
-  userRole: UserRole;
+  rollNo: string | null;
+  department: string;
+  facultyId: string | null;
+  facultyName: string | null;
+  facultyEmail: string | null;
   startsAt: string;
   endsAt: string;
+  avNeeded: boolean;
+  costEstimateInr: number;
+  costBreakdown: CostBreakdown | null;
   status: BookingStatus;
   holdExpiresAt: string | null;
-  isExpiredHold: boolean;
   purpose: string;
-  teamTag: string | null;
-  idempotencyKey: string | null;
-  cancelledReason: string | null;
+  decisionReason: string | null;
+  decidedAt: string | null;
+  nudgeCount: number;
+  lastNodgedAt?: string | null;
+  lastNudgedAt: string | null;
+  keyCode: string | null;
+  keyValidFrom: string | null;
+  keyValidUntil: string | null;
+  keyFailedAttempts: number;
+  keyLocked: boolean;
+  keyIssuedAt: string | null;
+  keyReturnedAt: string | null;
+  roomCondition: RoomCondition | null;
+  conditionNote: string | null;
+  isOverdue: boolean;
+  overdueWarning: string | null;
   createdAt: string;
   updatedAt: string;
-  allocations: Array<{
-    id: string;
-    resourceId: string;
-    resourceName: string;
-    resourceSlug: string;
-    locationLabel: string;
-    bufferMinutes: number;
-    effectiveUntil: string;
-    status: BookingStatus;
-  }>;
+}
+
+export interface StrikeRecord {
+  id: string;
+  userId: string;
+  userName: string;
+  rollNo: string | null;
+  bookingId: string | null;
+  reason: string;
+  createdAt: string;
+  clearedAt: string | null;
+  clearedByName: string | null;
+  clearReason: string | null;
+  isActiveWindow: boolean;
+}
+
+export interface StudentStanding {
+  openRequestCount: number;
+  maxOpenRequests: number;
+  activeStrikeCount: number;
+  strikeLimit: number;
+  suspendedUntil: string | null;
+  strikes: StrikeRecord[];
 }
 
 export interface AuditLogEntry {
@@ -95,7 +164,7 @@ export interface AuditLogEntry {
   actorRole: string;
   action: string;
   resourceId: string | null;
-  resourceName: string | null;
+  roomName: string | null;
   bookingId: string | null;
   sqlstate: string | null;
   detail: string;
@@ -103,57 +172,65 @@ export interface AuditLogEntry {
   createdAt: string;
 }
 
-export interface AvailabilityResponse {
-  resource: Resource;
-  dateIst: string;
-  allocations: AllocationView[];
-  freeSlots: FreeSlot[];
-  serverTime: string;
+export interface ConflictAlternative {
+  type: "same_room" | "other_room";
+  roomId: string;
+  roomName: string;
+  startsAt: string;
+  endsAt: string;
+  label: string;
 }
 
 export interface ConflictPayload {
   error: string;
-  code: "OVERLAP_CONFLICT" | "MAINTENANCE_CONFLICT" | "RESOURCE_OFFLINE" | "INVALID_TRANSITION";
+  code:
+    | "OVERLAP_CONFLICT"
+    | "QUOTA_EXCEEDED"
+    | "STRIKE_SUSPENDED"
+    | "MAINTENANCE_CONFLICT"
+    | "INVALID_TRANSITION"
+    | "KEY_CODE_INVALID"
+    | "KEY_CODE_LOCKED"
+    | "KEY_WINDOW_CLOSED"
+    | "ROOM_OFFLINE";
   sqlstate?: string;
-  conflictingResource?: { id: string; name: string; bufferMinutes: number };
-  conflictingWindow?: { startsAt: string; endsAt: string };
-  nearestFreeSlots?: FreeSlot[];
+  alternatives?: ConflictAlternative[];
   displacedBookings?: Array<{ id: string; purpose: string; userName: string; startsAt: string; endsAt: string }>;
+  failedAttempts?: number;
+  remainingAttempts?: number;
 }
-
-export interface SweepResult {
-  sweptCount: number;
-  bookingIds: string[];
-  ranAt: string;
-}
-
-export const ACTIVE_BOOKING_STATUSES: readonly BookingStatus[] = [
-  "held",
-  "confirmed",
-  "checked_in",
-  "maintenance",
-] as const;
 
 export const DEMO_USERS: Record<UserRole, SessionUser> = {
   student: {
     id: "11111111-1111-4111-8111-111111111101",
     email: "student@example.org",
     fullName: "Aarav Kulkarni",
+    rollNo: "CS23BTECH1101",
     role: "student",
     department: "Computer Science",
   },
-  club_rep: {
+  faculty: {
     id: "11111111-1111-4111-8111-111111111102",
-    email: "clubrep@example.org",
-    fullName: "Diya Nair (Club Rep)",
-    role: "club_rep",
-    department: "Sports & Cultural Council",
+    email: "faculty@example.org",
+    fullName: "Dr. Kavita Rao",
+    rollNo: null,
+    role: "faculty",
+    department: "Computer Science",
+  },
+  security: {
+    id: "11111111-1111-4111-8111-111111111104",
+    email: "security@example.org",
+    fullName: "Security Desk",
+    rollNo: null,
+    role: "security",
+    department: "Campus Security",
   },
   admin: {
     id: "11111111-1111-4111-8111-111111111103",
     email: "admin@example.org",
-    fullName: "Sports Complex Admin",
+    fullName: "Room Office",
+    rollNo: null,
     role: "admin",
-    department: "SNCC Operations",
+    department: "Academic Office",
   },
 };
