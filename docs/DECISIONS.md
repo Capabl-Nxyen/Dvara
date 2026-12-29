@@ -1,0 +1,41 @@
+# Design Decisions & Trade-Offs (SlotLock Rooms)
+
+Six concrete engineering decisions behind the lecture-hall booking register, each with its real trade-off and what breaks first at 10× load.
+
+---
+
+## 1. Kernel-Level Overlap Constraint (`EXCLUDE USING gist`) + Sorted Advisory Lock
+
+- **Decision:** Every active allocation (`held`, `confirmed`, `key_out`, `maintenance`) is guarded by PostgreSQL's `EXCLUDE USING gist (resource_id WITH =, period WITH &&)` inside a transaction that first takes `pg_advisory_xact_lock(hashtext(resource_id::text))`.
+- **Trade-off:** GiST writes cost more per insert than plain B-tree inserts, and advisory locks serialize bursts targeting the same room. In return, zero overlapping rows can ever commit — even across multiple app instances or raw SQL clients.
+- **What breaks first at 10×:** Flash-crowd contention right when a popular room (e.g., Seminar Hall) opens for a festival week will queue requests behind the advisory lock and cause tail-latency spikes. First fix: move high-contention writes to `INSERT ... ON CONFLICT DO NOTHING`, add short per-user rate limits, and stagger slot release windows.
+
+## 2. Row-Locked Quota Guard (`SELECT ... FOR UPDATE` on `users`)
+
+- **Decision:** Check a student's max 2 open (`held`) requests only after locking their `users` row inside the same insert transaction.
+- **Trade-off:** Serializes a single student's simultaneous submissions, adding one round-trip (~5–15 ms local, ~200 ms remote). Completely eliminates the TOCTOU race where two parallel clicks on different rooms both see `count = 1` and both commit.
+- **What breaks first at 10×:** If a student's row is also locked frequently by profile updates or strike writes, lock waits can pile up. First fix: keep the `users` table narrow and move quota counters into a dedicated `user_booking_counters` row or materialized advisory lock (`hashtext('quota:' || user_id)`).
+
+## 3. Lazy Expiry Instead of Background Cron Jobs
+
+- **Decision:** Both approval expiry (`min(24h, start - 2h)`) and key-pickup no-shows (`start + 20m`) are evaluated lazily via `runLazyExpiryInTx()` at the start of reads/writes using `FOR UPDATE SKIP LOCKED` rather than depending on an external cron worker.
+- **Trade-off:** Zero infra complexity and works identically on free serverless tiers that sleep. Downside: an overdue hold remains marked `held` in raw SQL until the next read/write hits the app, and strikes are issued on demand rather than at the exact second the window closes.
+- **What breaks first at 10×:** Read-heavy endpoints running `runLazySweep()` inside every `GET /api/rooms` request will add write load to read paths. First fix: move expiry sweeping to a dedicated `pg_cron` job running every 30–60 seconds and keep opportunistic sweeping only on write paths.
+
+## 4. Single Authoritative State Machine Table
+
+- **Decision:** All lifecycle transitions (`held -> confirmed|rejected|expired|cancelled`, `confirmed -> key_out|no_show|cancelled|displaced`, `key_out -> returned`) live in one table (`ALLOWED_TRANSITIONS` in `src/lib/state-machine.ts`) and run through one transactional helper (`executeTransitionInTx`) that writes `audit_logs` on every move.
+- **Trade-off:** Slightly stricter than ad-hoc `UPDATE bookings SET status = ...` handlers (e.g., Security Desk cannot jump straight from `held` to `key_out`, and Admin cannot mutate `returned`). Guarantees audit completeness and removes drift between routes.
+- **What breaks first at 10×:** As workflow exceptions multiply (e.g., partial extensions, multi-day bookings, proxy pickups), a flat table grows awkward. First fix: split booking lifecycle from per-day key-custody handover records.
+
+## 5. Key-Code Custody with 5-Strike Lockout & Admin Reissue
+
+- **Decision:** Faculty approval generates a random 6-digit numeric code valid from `start - 15m` to `start + 20m`. Security Desk checks it using constant-time comparison (`crypto.timingSafeEqual`); 5 wrong entries lock the code until an Admin reissues a new one.
+- **Trade-off:** Prevents casual shoulder-surfing and unapproved pickups without requiring campus RFID hardware or student mobile apps. Downside: if a student forgets their ID card or their phone dies, Security Desk cannot bypass the code — they must route through Admin reissue.
+- **What breaks first at 10×:** Manual keypad entry at shift change between lectures creates a physical desk queue if 15 groups arrive at 5:45 pm. First fix: add a printable/QR representation alongside the 6-digit code fallback.
+
+## 6. Supply-Anchored Rollout + Deep-Linked Nudges Instead of Push Notifications
+
+- **Decision:** Keep the cold-start footprint tiny — the register works as soon as one room admin adopts it. Instead of building native push notifications or paid WhatsApp Business API integration, students send one-tap `wa.me` or `mailto:` nudges linking to `/requests?focus=<id>` (requiring faculty login), and approved passes export `.ics` files with a 30-minute reminder.
+- **Trade-off:** Zero external vendor cost and works even when faculty don't check the app daily. Downside: reminders are user-initiated rather than automated, and an unlogged WhatsApp DM can still create a social "split-brain" if staff hand out keys without logging them.
+- **What breaks first at 10×:** Popular faculty advisors receive too many scattered WhatsApp pings. First fix: add batched daily email digests summarizing all pending requests naming each faculty member.
