@@ -403,7 +403,13 @@ export async function ensureDailyDemoReset(): Promise<void> {
     if (!needsReset) {
       lastCheckedIstDate = today;
       lastTouchMs = nowMs;
-      await query(`UPDATE demo_meta SET last_active_at = now() WHERE key = 'last_reset_ist_date'`).catch(() => {});
+      // Atomic DB guard ensures last_active_at is written at most once per minute across instances
+      await query(
+        `UPDATE demo_meta
+         SET last_active_at = now()
+         WHERE key = 'last_reset_ist_date'
+           AND last_active_at < now() - interval '60 seconds'`
+      ).catch(() => {});
       return;
     }
 
