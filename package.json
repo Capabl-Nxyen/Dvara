@@ -1,5 +1,5 @@
 {
-  "name": "slotlock",
+  "name": "dvara",
   "version": "0.1.0",
   "private": true,
   "description": "Concurrency-safe campus shared resource booking built for the Lambda Hackathon (Beyond the Group Chat)",

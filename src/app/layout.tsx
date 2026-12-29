@@ -12,13 +12,13 @@ const atkinson = Atkinson_Hyperlegible_Next({
 
 export const metadata: Metadata = {
   title: {
-    default: "Rooms — SlotLock",
-    template: "%s — SlotLock",
+    default: "Rooms — Dvara",
+    template: "%s — Dvara",
   },
   description:
     "Lecture-hall classroom register with faculty approval, 6-digit key custody, and conflict-free scheduling.",
   openGraph: {
-    title: "SlotLock — Campus room register",
+    title: "Dvara — Campus room register",
     description:
       "Book a lecture-hall classroom from request through faculty approval and Security Desk key return.",
     type: "website",

@@ -1,4 +1,4 @@
--- SlotLock Rooms Schema (PostgreSQL 15+ / Neon / Supabase)
+-- Dvara Rooms Schema (PostgreSQL 15+ / Neon / Supabase)
 -- Lecture-hall classroom booking with faculty approval, key custody, strikes,
 -- and kernel-level concurrency protection via btree_gist + EXCLUDE USING gist.
 

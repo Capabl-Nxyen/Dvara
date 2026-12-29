@@ -1,5 +1,5 @@
 /**
- * SlotLock Rooms Concurrency & Guardrail Integration Test
+ * Dvara Rooms Concurrency & Guardrail Integration Test
  * Runs against a live server on branch "rooms":
  *   1. Overlap race (8 parallel requests -> 1x201 + 7x409)
  *   2. Quota race (2 parallel requests at open=1 limit=2 -> 1x201 + 1x409 QUOTA_EXCEEDED)

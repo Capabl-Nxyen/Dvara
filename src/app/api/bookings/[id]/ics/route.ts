@@ -17,7 +17,7 @@ export async function GET(
     status: 200,
     headers: {
       "Content-Type": "text/calendar; charset=utf-8",
-      "Content-Disposition": `attachment; filename="slotlock-${slug}.ics"`,
+      "Content-Disposition": `attachment; filename="dvara-${slug}.ics"`,
     },
   });
 }

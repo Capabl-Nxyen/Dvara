@@ -25,11 +25,11 @@ export function buildBookingIcs(booking: BookingView): string {
   const lines = [
     "BEGIN:VCALENDAR",
     "VERSION:2.0",
-    "PRODID:-//SlotLock//Campus Room Register//EN",
+    "PRODID:-//Dvara//Campus Room Register//EN",
     "CALSCALE:GREGORIAN",
     "METHOD:PUBLISH",
     "BEGIN:VEVENT",
-    `UID:${booking.id}@slotlock.local`,
+    `UID:${booking.id}@dvara.local`,
     `DTSTAMP:${dtStamp}`,
     `DTSTART:${dtStart}`,
     `DTEND:${dtEnd}`,

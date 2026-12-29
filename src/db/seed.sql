@@ -1,4 +1,4 @@
--- SlotLock Rooms Seed (7 lecture-hall rooms, relative strictly to now())
+-- Dvara Rooms Seed (7 lecture-hall rooms, relative strictly to now())
 -- All personas use synthetic @example.org emails (zero real student data).
 
 INSERT INTO users (id, email, full_name, roll_no, role, department) VALUES
