@@ -59,9 +59,28 @@ async function main() {
   const lh5 = rooms.find((r) => r.slug === "lh-5") ?? rooms[1];
   const lh6 = rooms.find((r) => r.slug === "lh-6") ?? rooms[2];
 
-  // 1. Quota race: student starts with 1 open held request (seed-lh2-pending-kavita).
-  //    Firing 2 parallel requests for DIFFERENT rooms must yield 1x201 + 1x409 (QUOTA_EXCEEDED).
+  // 1. Quota race: demo student starts with 0 open held requests in the new relative seed.
+  //    Create 1 open request first, then fire 2 parallel requests -> must yield 1x201 + 1x409 (QUOTA_EXCEEDED).
   const qDate = futureIstDate(12);
+  const qFirst = await req(
+    "POST",
+    "/api/bookings",
+    {
+      roomId: lh3.id,
+      startsAt: `${qDate}T09:00:00+05:30`,
+      endsAt: `${qDate}T10:00:00+05:30`,
+      rollNo: "CS23BTECH1101",
+      department: "Computer Science",
+      purpose: "Quota seed open #1",
+      facultyId: faculty.id,
+      avNeeded: false,
+      idempotencyKey: `quota-init-${Date.now()}`,
+    },
+    studentCookie
+  );
+  if (qFirst.status !== 201) {
+    throw new Error(`Expected initial quota request 201, got ${qFirst.status}: ${JSON.stringify(qFirst.body)}`);
+  }
   const [qa, qb] = await Promise.all([
     req(
       "POST",
