@@ -441,8 +441,9 @@ function computeFreeRanges(
     freeRanges.push({ startsAt, endsAt, label: formatIstRange12(startsAt, endsAt) });
   }
 
-  // Pick next free 1-hour slot at least 2h ahead (or first 1h free range if date is future)
-  const earliestAllowedMs = Math.max(startBound, Math.ceil((nowMs + 2 * 60 * 60_000) / 1_800_000) * 1_800_000);
+  // Pick next free 1-hour slot starting at the next upcoming half-hour (never in the past)
+  const nextHalfHourMs = Math.ceil(nowMs / 1_800_000) * 1_800_000;
+  const earliestAllowedMs = Math.max(startBound, nextHalfHourMs);
   let nextFreeHour: FreeSlot | null = null;
   for (const fr of freeRanges) {
     const fs = new Date(fr.startsAt).getTime();
@@ -453,19 +454,6 @@ function computeFreeRanges(
       const endsAt = new Date(candStart + 3_600_000).toISOString();
       nextFreeHour = { startsAt, endsAt, label: formatIstRange12(startsAt, endsAt) };
       break;
-    }
-  }
-  // Fallback to first 1h inside the day if user is browsing past cutoff
-  if (!nextFreeHour) {
-    for (const fr of freeRanges) {
-      const fs = new Date(fr.startsAt).getTime();
-      const fe = new Date(fr.endsAt).getTime();
-      if (fs + 3_600_000 <= fe) {
-        const startsAt = new Date(fs).toISOString();
-        const endsAt = new Date(fs + 3_600_000).toISOString();
-        nextFreeHour = { startsAt, endsAt, label: formatIstRange12(startsAt, endsAt) };
-        break;
-      }
     }
   }
 
@@ -824,11 +812,11 @@ export async function createRoomRequest(
     }
   }
 
-  // Disallow requests starting within 2h so approval hold_expires_at is never already in the past
+  // Allow short-notice requests (hold expiry clamps to min(start, max(now+30m, min(now+24h, start-2h))))
   const startMs = new Date(input.startsAt).getTime();
-  if (startMs <= Date.now() + 2 * 60 * 60_000) {
+  if (startMs <= Date.now()) {
     throw new SlotLockError(400, {
-      error: "Requests must start at least 2 hours from now so faculty has time to approve.",
+      error: "Choose a start time in the future.",
     });
   }
 

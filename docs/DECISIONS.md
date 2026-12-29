@@ -39,3 +39,9 @@ Six concrete engineering decisions behind the lecture-hall booking register, eac
 - **Decision:** Keep the cold-start footprint tiny — the register works as soon as one room admin adopts it. Instead of building native push notifications or paid WhatsApp Business API integration, students send one-tap `wa.me` or `mailto:` nudges linking to `/requests?focus=<id>` (requiring faculty login), and approved passes export `.ics` files with a 30-minute reminder.
 - **Trade-off:** Zero external vendor cost and works even when faculty don't check the app daily. Downside: reminders are user-initiated rather than automated, and an unlogged WhatsApp DM can still create a social "split-brain" if staff hand out keys without logging them.
 - **What breaks first at 10×:** Popular faculty advisors receive too many scattered WhatsApp pings. First fix: add batched daily email digests summarizing all pending requests naming each faculty member.
+
+## 7. Short-Notice Hold Expiry Clamping
+
+- **Decision:** Previously, requests starting within 2 hours were rejected with HTTP `400` because `min(now + 24h, start - 2h)` expired immediately — making the pre-filled "next free hour" chip dead on arrival. Approval expiry now uses `min(start, max(requested + 30 min, min(requested + 24 h, start - 2 h)))`: far-future bookings cap at 24 h, medium-term bookings expire 2 h before start, 1 h-out bookings get a 30 min review window, and 20 min-out bookings expire at start time.
+- **Trade-off:** Short-notice clubs can actually request an upcoming empty room without a dead-end error, while still preventing stale holds from blocking past the slot start. Downside: faculty has a narrow 20–30 min window to catch urgent requests via a nudge link.
+- **What breaks first at 10×:** Urgent requests close to start time generate bursty faculty nudge messages. First fix: add a dedicated "Urgent (< 2 h)" filter or escalation to the Room Office Admin when faculty cannot respond in time.

@@ -112,15 +112,34 @@ describe("Key custody windows & approval expiry", () => {
     assert.equal(isKeyOverdue("returned", end, endMs + 60 * 60_000), false);
   });
 
-  it("expires holds at min(24h from now, 2h before start)", () => {
+  it("clamps hold expiry for 3 days, 5 h, 1 h, and 20 min starts", () => {
     const now = Date.parse("2027-01-10T10:00:00+05:30");
-    // Starting in 5 hours -> expires at 3 hours from now (2h before start)
-    const soonStart = "2027-01-10T15:00:00+05:30";
-    assert.equal(getApprovalExpiryIso(soonStart, now), new Date(now + 3 * 3_600_000).toISOString());
+    const min = 60_000;
+    const hr = 3_600_000;
 
-    // Starting in 48 hours -> expires at 24h from now
-    const laterStart = "2027-01-12T10:00:00+05:30";
-    assert.equal(getApprovalExpiryIso(laterStart, now), new Date(now + 24 * 3_600_000).toISOString());
+    // Starts in 3 days (72h) -> now + 24h
+    assert.equal(
+      getApprovalExpiryIso(new Date(now + 72 * hr).toISOString(), now),
+      new Date(now + 24 * hr).toISOString()
+    );
+
+    // Starts in 5h -> start - 2h = now + 3h
+    assert.equal(
+      getApprovalExpiryIso(new Date(now + 5 * hr).toISOString(), now),
+      new Date(now + 3 * hr).toISOString()
+    );
+
+    // Starts in 1h -> max(now+30m, start-2h) = now + 30m
+    assert.equal(
+      getApprovalExpiryIso(new Date(now + 1 * hr).toISOString(), now),
+      new Date(now + 30 * min).toISOString()
+    );
+
+    // Starts in 20m -> min(start, now+30m) = start (now + 20m)
+    assert.equal(
+      getApprovalExpiryIso(new Date(now + 20 * min).toISOString(), now),
+      new Date(now + 20 * min).toISOString()
+    );
   });
 });
 

@@ -44,8 +44,16 @@ export function isKeyOverdue(
   return nowMs > new Date(endsAtIso).getTime() + KEY_OVERDUE_AFTER_END_MS;
 }
 
+/**
+ * Hold expiry formula:
+ *   min(start, max(requested + 30 min, min(requested + 24 h, start - 2 h)))
+ * Handles far-future requests (24h cap), mid-term requests (2h before start),
+ * and short-notice requests (<2h: 30m grace clamped to start time).
+ */
 export function getApprovalExpiryIso(startsAtIso: string, nowMs = Date.now()): string {
+  const startMs = new Date(startsAtIso).getTime();
+  const thirtyMin = nowMs + 30 * 60_000;
   const twentyFourHours = nowMs + 24 * 60 * 60_000;
-  const twoHoursBeforeStart = new Date(startsAtIso).getTime() - 2 * 60 * 60_000;
-  return new Date(Math.min(twentyFourHours, twoHoursBeforeStart)).toISOString();
+  const twoHoursBeforeStart = startMs - 2 * 60 * 60_000;
+  return new Date(Math.min(startMs, Math.max(thirtyMin, Math.min(twentyFourHours, twoHoursBeforeStart)))).toISOString();
 }
