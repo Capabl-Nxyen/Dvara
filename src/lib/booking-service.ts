@@ -1226,8 +1226,13 @@ export async function giveKeyWithCode(
         new Date(row.key_valid_until).toISOString()
       );
       if (win === "too_early") {
+        const validFromIso = new Date(row.key_valid_from).toISOString();
+        const openDate = todayIstDate(new Date(validFromIso));
+        const openTime = formatIstTime12(validFromIso);
+        const isToday = openDate === todayIstDate();
+        const whenLabel = isToday ? `at ${openTime}` : `${formatIstDateLabelShort(validFromIso)} at ${openTime}`;
         throw new SlotLockError(409, {
-          error: `Too early. Key pickup opens at ${formatIstTime12(new Date(row.key_valid_from).toISOString())}.`,
+          error: `Too early. Key pickup opens ${whenLabel}.`,
           code: "KEY_WINDOW_CLOSED",
         });
       }
