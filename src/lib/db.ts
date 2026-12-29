@@ -28,11 +28,41 @@ export function getPool(): Pool {
   return globalThis.__slotlockPool;
 }
 
+export function isTransientPgError(err: unknown): boolean {
+  const code = getPgErrorCode(err);
+  if (
+    code === "40P01" ||
+    code === "40001" ||
+    code === "57P01" ||
+    code === "57P02" ||
+    code === "57P03" ||
+    code === "08000" ||
+    code === "08003" ||
+    code === "08006" ||
+    code === "ECONNRESET" ||
+    code === "ETIMEDOUT"
+  ) {
+    return true;
+  }
+  const msg = err instanceof Error ? err.message : "";
+  return (
+    msg.includes("Connection terminated") ||
+    msg.includes("Client has encountered a connection error")
+  );
+}
+
 export async function query<T extends QueryResultRow = QueryResultRow>(
   text: string,
   params?: unknown[]
 ): Promise<QueryResult<T>> {
-  return getPool().query<T>(text, params);
+  try {
+    return await getPool().query<T>(text, params);
+  } catch (err) {
+    if (isTransientPgError(err)) {
+      return await getPool().query<T>(text, params);
+    }
+    throw err;
+  }
 }
 
 export async function withTransaction<T>(fn: (client: PoolClient) => Promise<T>): Promise<T> {

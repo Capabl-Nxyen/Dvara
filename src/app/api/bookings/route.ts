@@ -1,6 +1,7 @@
 import { after, NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { createRoomRequest, listBookings, SlotLockError } from "@/lib/booking-service";
+import { getPgErrorCode } from "@/lib/db";
 import { flushPendingNotices } from "@/lib/notices";
 import type { BookingStatus } from "@/lib/types";
 import { createRoomRequestSchema, dateQuerySchema } from "@/lib/validation";
@@ -45,8 +46,10 @@ export async function GET(req: Request) {
 
     return NextResponse.json({ bookings });
   } catch (err) {
+    const sqlstate = getPgErrorCode(err);
+    console.error("[GET /api/bookings]", { sqlstate, error: err instanceof Error ? err.message : String(err) });
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Failed to load bookings." },
+      { error: err instanceof Error ? err.message : "Failed to load bookings.", sqlstate },
       { status: 500 }
     );
   }

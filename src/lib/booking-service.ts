@@ -505,12 +505,22 @@ export async function runLazySweep(): Promise<{
  */
 let lastCheckedIstDate = "";
 let lastTouchMs = 0;
+function getDemoResetThrottleMs(): number {
+  const raw = process.env.DEMO_RESET_THROTTLE_MS;
+  if (raw !== undefined && raw !== "") {
+    const parsed = Number(raw);
+    if (Number.isFinite(parsed) && parsed >= 0) return parsed;
+  }
+  return 60_000;
+}
+
 export async function ensureDailyDemoReset(): Promise<void> {
   if (process.env.DEMO_MODE !== "true") return;
   const today = todayIstDate();
   const nowMs = Date.now();
-  // Avoid querying demo_meta on every rapid click within 60 seconds of the same day
-  if (lastCheckedIstDate === today && nowMs - lastTouchMs < 60_000) return;
+  const throttleMs = getDemoResetThrottleMs();
+  // Avoid querying demo_meta on every rapid click within throttle window of the same day
+  if (throttleMs > 0 && lastCheckedIstDate === today && nowMs - lastTouchMs < throttleMs) return;
 
   try {
     const check = await query<{ value: string; idle_minutes: number }>(
@@ -534,7 +544,7 @@ export async function ensureDailyDemoReset(): Promise<void> {
     }
 
     await withTransaction(async (client) => {
-      await client.query(`SELECT pg_advisory_xact_lock(hashtext('slotlock:daily-reset'))`);
+      await client.query(`SELECT pg_advisory_xact_lock(hashtext('slotlock:reset-rooms'))`);
       const inner = await client.query<{ value: string; idle_minutes: number }>(
         `SELECT value, EXTRACT(EPOCH FROM (now() - last_active_at)) / 60.0 AS idle_minutes
          FROM demo_meta WHERE key = 'last_reset_ist_date'`
@@ -2583,7 +2593,18 @@ async function resetDemoDataInTx(
 }
 
 export async function resetDemoData(actor: SessionUser): Promise<{ rooms: number; users: number; bookings: number; strikes: number; resetAt: string }> {
-  const counts = await withTransaction((client) => resetDemoDataInTx(client, actor, "demo.reset"));
+  let counts: { rooms: number; users: number; bookings: number; strikes: number } | undefined;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      counts = await withTransaction((client) => resetDemoDataInTx(client, actor, "demo.reset"));
+      break;
+    } catch (err) {
+      if (getPgErrorCode(err) === "40P01" && attempt === 0) continue;
+      throw err;
+    }
+  }
+  if (!counts) throw new Error("Failed to reset demo data.");
   lastCheckedIstDate = todayIstDate();
+  lastTouchMs = Date.now();
   return { ...counts, resetAt: new Date().toISOString() };
 }

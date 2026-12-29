@@ -1,6 +1,7 @@
 import { after, NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { ensureDailyDemoReset, runLazySweep } from "@/lib/booking-service";
+import { getPgErrorCode } from "@/lib/db";
 import { countUnreadNotices, flushPendingNotices, listNoticesForUser, markAllNoticesRead } from "@/lib/notices";
 
 export async function GET() {
@@ -15,8 +16,10 @@ export async function GET() {
     after(() => flushPendingNotices());
     return NextResponse.json({ notices, unreadCount });
   } catch (err) {
+    const sqlstate = getPgErrorCode(err);
+    console.error("[GET /api/notices]", { sqlstate, error: err instanceof Error ? err.message : String(err) });
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Failed to load notices." },
+      { error: err instanceof Error ? err.message : "Failed to load notices.", sqlstate },
       { status: 500 }
     );
   }
