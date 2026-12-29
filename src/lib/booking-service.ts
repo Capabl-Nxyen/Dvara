@@ -463,7 +463,8 @@ export async function createBooking(
   actor: SessionUser,
   input: CreateBookingInput
 ): Promise<{ booking: BookingView; idempotentReplay: boolean; sweptBeforeInsert: number }> {
-  const uniqueResourceIds = [...new Set(input.resourceIds)];
+  // Sorted order guarantees deterministic lock acquisition and prevents multi-resource deadlocks
+  const uniqueResourceIds = [...new Set(input.resourceIds)].sort();
 
   // Fast idempotency lookup before opening a write transaction
   if (input.idempotencyKey) {
@@ -482,8 +483,13 @@ export async function createBooking(
   // Track which resource was being allocated when an exclusion violation fires
   let activeResource: ResourceRow | undefined;
 
-  try {
-    const outcome = await withTransaction(async (client) => {
+  const runAttempt = () =>
+    withTransaction(async (client) => {
+      // Acquire per-resource advisory transaction locks in sorted ID order first
+      for (const rid of uniqueResourceIds) {
+        await client.query("SELECT pg_advisory_xact_lock(hashtext($1::text))", [rid]);
+      }
+
       // Opportunistically clear expired holds so stale rows don't falsely reject a booking
       let sweptIds: string[] = [];
       if (input.runOpportunisticSweep !== false) {
@@ -572,7 +578,34 @@ export async function createBooking(
       return { booking, idempotentReplay: false, sweptBeforeInsert: sweptIds.length };
     });
 
-    return outcome;
+  try {
+    // Retry the transaction once if PostgreSQL reports deadlock_detected (40P01)
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        return await runAttempt();
+      } catch (err) {
+        if (getPgErrorCode(err) === "40P01") {
+          if (attempt === 0) continue;
+          await writeAudit(
+            actor,
+            "booking.deadlock_40p01",
+            `Transaction hit deadlock_detected (40P01) twice on ${formatIstRange(input.startsAt, input.endsAt)}; returned HTTP 409.`,
+            {
+              resourceId: uniqueResourceIds[0] ?? null,
+              sqlstate: "40P01",
+              metadata: { attemptedResourceIds: uniqueResourceIds },
+            }
+          ).catch(() => {});
+          throw new SlotLockError(409, {
+            error: "Concurrent transaction contention (deadlock 40P01). Please retry.",
+            code: "OVERLAP_CONFLICT",
+            sqlstate: "40P01",
+          });
+        }
+        throw err;
+      }
+    }
+    throw new Error("Unreachable retry exit");
   } catch (err) {
     if (err instanceof SlotLockError) throw err;
 
