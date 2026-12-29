@@ -1,8 +1,13 @@
 import { z } from "zod";
 
-export const demoLoginSchema = z.object({
-  role: z.enum(["student", "faculty", "security", "admin"]),
-});
+export const demoLoginSchema = z
+  .object({
+    role: z.enum(["student", "faculty", "security", "admin"]).optional(),
+    personaKey: z.enum(["student", "faculty", "faculty2", "security", "admin"]).optional(),
+  })
+  .refine((d) => Boolean(d.role || d.personaKey), {
+    message: "Provide role or personaKey.",
+  });
 
 export const createRoomRequestSchema = z
   .object({

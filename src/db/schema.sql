@@ -190,9 +190,10 @@ CREATE TABLE audit_logs (
 CREATE INDEX idx_audit_created_at
   ON audit_logs (created_at DESC);
 
--- 7. Tiny key-value table tracking last automatic daily demo reset (IST date)
+-- 7. Tiny key-value table tracking automatic demo reset (daily IST + 60-min idle)
 CREATE TABLE demo_meta (
-  key        TEXT PRIMARY KEY,
-  value      TEXT NOT NULL,
-  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  key            TEXT PRIMARY KEY,
+  value          TEXT NOT NULL,
+  last_active_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at     TIMESTAMPTZ NOT NULL DEFAULT now()
 );

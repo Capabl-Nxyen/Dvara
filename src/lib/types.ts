@@ -21,13 +21,35 @@ export const BLOCKING_STATUSES: readonly BookingStatus[] = [
   "maintenance",
 ] as const;
 
+export type DemoPersonaKey = "student" | "faculty" | "faculty2" | "security" | "admin";
+
 export interface SessionUser {
   id: string;
+  personaKey?: DemoPersonaKey;
   email: string;
   fullName: string;
   rollNo: string | null;
   role: UserRole;
   department: string;
+}
+
+export interface NavCounts {
+  requests: number;
+  bookings: number;
+  desk: number;
+}
+
+export interface DoorSignData {
+  room: Room;
+  state: "free" | "in_use" | "blocked";
+  headline: string;
+  upcoming: Array<{
+    startsAt: string;
+    endsAt: string;
+    purpose: string;
+    status: BookingStatus;
+  }>;
+  checkedAt: string;
 }
 
 export interface FacultySummary {
@@ -203,6 +225,7 @@ export interface ConflictPayload {
 export const DEMO_USERS: Record<UserRole, SessionUser> = {
   student: {
     id: "11111111-1111-4111-8111-111111111101",
+    personaKey: "student",
     email: "student@example.org",
     fullName: "Aarav Kulkarni",
     rollNo: "CS23BTECH1101",
@@ -211,6 +234,7 @@ export const DEMO_USERS: Record<UserRole, SessionUser> = {
   },
   faculty: {
     id: "11111111-1111-4111-8111-111111111102",
+    personaKey: "faculty",
     email: "faculty@example.org",
     fullName: "Dr. Kavita Rao",
     rollNo: null,
@@ -219,6 +243,7 @@ export const DEMO_USERS: Record<UserRole, SessionUser> = {
   },
   security: {
     id: "11111111-1111-4111-8111-111111111104",
+    personaKey: "security",
     email: "security@example.org",
     fullName: "Security Desk",
     rollNo: null,
@@ -227,10 +252,27 @@ export const DEMO_USERS: Record<UserRole, SessionUser> = {
   },
   admin: {
     id: "11111111-1111-4111-8111-111111111103",
+    personaKey: "admin",
     email: "admin@example.org",
     fullName: "Room Office",
     rollNo: null,
     role: "admin",
     department: "Academic Office",
   },
+};
+
+export const DEMO_PERSONAS: Record<DemoPersonaKey, SessionUser> = {
+  student: DEMO_USERS.student,
+  faculty: DEMO_USERS.faculty,
+  faculty2: {
+    id: "11111111-1111-4111-8111-111111111105",
+    personaKey: "faculty2",
+    email: "faculty2@example.org",
+    fullName: "Dr. Rohan Menon",
+    rollNo: null,
+    role: "faculty",
+    department: "Electrical Engineering",
+  },
+  security: DEMO_USERS.security,
+  admin: DEMO_USERS.admin,
 };

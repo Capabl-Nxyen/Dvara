@@ -40,7 +40,6 @@ DECLARE
   open_s       TIMESTAMPTZ;
   open_ist_min INT;
 BEGIN
-  -- Pick the half-hour whose [s - 15m, s + 20m] key pickup window contains now()
   IF now() BETWEEN floor_hh - interval '15 minutes' AND floor_hh + interval '20 minutes' THEN
     open_s := floor_hh;
   ELSE
@@ -49,7 +48,7 @@ BEGIN
   open_ist_min := (extract(hour FROM (open_s AT TIME ZONE 'Asia/Kolkata')) * 60
                  + extract(minute FROM (open_s AT TIME ZONE 'Asia/Kolkata')))::int;
 
-  -- 1. Demo student's ONLY booking: approved & pickup window OPEN right now (skipped outside 8am-10pm IST)
+  -- 1. Demo student's ONLY booking: approved & pickup window open right now (skipped outside 8 am-10 pm IST)
   IF open_ist_min >= 480 AND open_ist_min <= 1260 THEN
     INSERT INTO bookings (
       id, user_id, faculty_id, roll_no, department, starts_at, ends_at,
@@ -62,9 +61,9 @@ BEGIN
       '11111111-1111-4111-8111-111111111102',
       'CS23BTECH1101', 'Computer Science',
       open_s, open_s + interval '60 minutes',
-      true, 534, '{"note":"Open key pickup demo"}'::jsonb,
-      'confirmed', 'Lambda hackathon team sync',
-      'Approved for club meeting', now() - interval '2 hours', '11111111-1111-4111-8111-111111111102',
+      true, 534, '{"note":"After 5 pm with AV"}'::jsonb,
+      'confirmed', 'Astronomy club stargazing briefing',
+      'Approved for club meet', now() - interval '2 hours', '11111111-1111-4111-8111-111111111102',
       '482715',
       open_s - interval '15 minutes',
       open_s + interval '20 minutes',
@@ -77,10 +76,7 @@ BEGIN
     ON CONFLICT (id) DO NOTHING;
   END IF;
 
-  -- All remaining samples belong to peer@example.org / admin@example.org so lapsing seed rows
-  -- NEVER suspend the demo student.
-
-  -- 2. Returned (fine) on LH-1 (now-4h to now-3h)
+  -- 2. Returned (fine) on LH-1
   INSERT INTO bookings (
     id, user_id, faculty_id, roll_no, department, starts_at, ends_at,
     av_needed, cost_estimate_inr, status, purpose,
@@ -94,7 +90,7 @@ BEGIN
     'EE23BTECH1104', 'Electrical Engineering',
     date_trunc('minute', now() - interval '4 hours'),
     date_trunc('minute', now() - interval '3 hours'),
-    true, 0, 'returned', 'Algorithms study group session',
+    true, 0, 'returned', 'OS lab doubt-clearing session',
     'Approved', now() - interval '12 hours', '11111111-1111-4111-8111-111111111102',
     '248190',
     date_trunc('minute', now() - interval '255 minutes'),
@@ -121,7 +117,7 @@ BEGIN
     'EE23BTECH1104', 'Electrical Engineering',
     date_trunc('minute', now() - interval '100 minutes'),
     date_trunc('minute', now() - interval '40 minutes'),
-    false, 0, 'key_out', 'Robotics wiring workshop',
+    false, 0, 'key_out', 'Robotics club wiring session',
     'Approved', now() - interval '8 hours', '11111111-1111-4111-8111-111111111102',
     '519304',
     date_trunc('minute', now() - interval '115 minutes'),
@@ -134,7 +130,7 @@ BEGIN
           date_trunc('minute', now() - interval '100 minutes'), date_trunc('minute', now() - interval '40 minutes'), 0, 'key_out')
   ON CONFLICT (id) DO NOTHING;
 
-  -- 4. Next confirmed booking on LH-1 (receives overdue warning because #3 is still out!)
+  -- 4. Next confirmed booking on LH-1 (warns about overdue key from #3)
   INSERT INTO bookings (
     id, user_id, faculty_id, roll_no, department, starts_at, ends_at,
     av_needed, cost_estimate_inr, status, purpose,
@@ -147,7 +143,7 @@ BEGIN
     'EE23BTECH1104', 'Electrical Engineering',
     date_trunc('minute', now() + interval '90 minutes'),
     date_trunc('minute', now() + interval '150 minutes'),
-    true, 534, 'confirmed', 'Systems reading group',
+    true, 534, 'confirmed', 'Distributed systems reading group',
     'Approved', now() - interval '2 hours', '11111111-1111-4111-8111-111111111102',
     '731504',
     date_trunc('minute', now() + interval '75 minutes'),
@@ -159,7 +155,7 @@ BEGIN
           date_trunc('minute', now() + interval '90 minutes'), date_trunc('minute', now() + interval '150 minutes'), 0, 'confirmed')
   ON CONFLICT (id) DO NOTHING;
 
-  -- 5. Active key_out (NOT overdue) on LH-6 (now-25m to now+35m)
+  -- 5. Active key_out (not overdue) on LH-6
   INSERT INTO bookings (
     id, user_id, faculty_id, roll_no, department, starts_at, ends_at,
     av_needed, cost_estimate_inr, status, purpose,
@@ -172,7 +168,7 @@ BEGIN
     'EE23BTECH1104', 'Electrical Engineering',
     date_trunc('minute', now() - interval '25 minutes'),
     date_trunc('minute', now() + interval '35 minutes'),
-    false, 0, 'key_out', 'Design club critique',
+    false, 0, 'key_out', 'Photography club print critique',
     'Approved', now() - interval '4 hours', '11111111-1111-4111-8111-111111111102',
     '604218',
     date_trunc('minute', now() - interval '40 minutes'),
@@ -185,7 +181,7 @@ BEGIN
           date_trunc('minute', now() - interval '25 minutes'), date_trunc('minute', now() + interval '35 minutes'), 0, 'key_out')
   ON CONFLICT (id) DO NOTHING;
 
-  -- 6. Request waiting for demo faculty (Dr. Kavita Rao) on LH-2 (belongs to peer)
+  -- 6. Pending request naming Dr. Kavita Rao (LH-2)
   INSERT INTO bookings (
     id, user_id, faculty_id, roll_no, department, starts_at, ends_at,
     av_needed, cost_estimate_inr, status, hold_expires_at, purpose, idempotency_key
@@ -198,14 +194,14 @@ BEGIN
     date_trunc('minute', now() + interval '5 hours'),
     false, 217, 'held',
     now() + interval '2 hours',
-    'Coding club mock interview prep', 'seed-lh2-pending-kavita'
+    'Placement mock interview debrief', 'seed-lh2-pending-kavita'
   ) ON CONFLICT (id) DO NOTHING;
   INSERT INTO booking_allocations (id, booking_id, resource_id, starts_at, ends_at, buffer_minutes, status)
   VALUES ('44444444-4444-4444-8444-444444444405', '33333333-3333-4333-8333-333333333305', '22222222-2222-4222-8222-222222222202',
           date_trunc('minute', now() + interval '4 hours'), date_trunc('minute', now() + interval '5 hours'), 0, 'held')
   ON CONFLICT (id) DO NOTHING;
 
-  -- 7. Request waiting for Dr. Rohan Menon on LH-3 (hidden from Dr. Kavita Rao!)
+  -- 7. Pending request naming Dr. Rohan Menon (LH-3)
   INSERT INTO bookings (
     id, user_id, faculty_id, roll_no, department, starts_at, ends_at,
     av_needed, cost_estimate_inr, status, hold_expires_at, purpose, idempotency_key
@@ -218,14 +214,14 @@ BEGIN
     date_trunc('minute', now() + interval '7 hours'),
     true, 534, 'held',
     now() + interval '4 hours',
-    'IEEE hardware talk rehearsal', 'seed-lh3-pending-rohan'
+    'PCB layout workshop rehearsal', 'seed-lh3-pending-rohan'
   ) ON CONFLICT (id) DO NOTHING;
   INSERT INTO booking_allocations (id, booking_id, resource_id, starts_at, ends_at, buffer_minutes, status)
   VALUES ('44444444-4444-4444-8444-444444444406', '33333333-3333-4333-8333-333333333306', '22222222-2222-4222-8222-222222222203',
           date_trunc('minute', now() + interval '6 hours'), date_trunc('minute', now() + interval '7 hours'), 0, 'held')
   ON CONFLICT (id) DO NOTHING;
 
-  -- 8. Maintenance block on LH-4 (cross-hatch Blocked ribbon pattern)
+  -- 8. Maintenance block on LH-4
   INSERT INTO bookings (
     id, user_id, roll_no, department, starts_at, ends_at,
     av_needed, cost_estimate_inr, status, purpose, idempotency_key
@@ -242,19 +238,19 @@ BEGIN
           date_trunc('minute', now() - interval '2 hours'), date_trunc('minute', now() + interval '6 hours'), 0, 'maintenance')
   ON CONFLICT (id) DO NOTHING;
 
-  -- 1 historical strike on peer@example.org (so demo student never accumulates seed strikes)
+  -- 1 historical strike on peer@example.org (so demo student starts at 0 strikes)
   INSERT INTO strikes (id, user_id, booking_id, reason, created_at)
   VALUES (
     '66666666-6666-4666-8666-666666666601',
     '11111111-1111-4111-8111-111111111106',
     NULL,
-    'Previous semester: room left uncleaned after club meeting',
+    'Whiteboard and chairs left uncleaned after club session',
     now() - interval '9 days'
   ) ON CONFLICT (id) DO NOTHING;
 
-  INSERT INTO demo_meta (key, value, updated_at)
-  VALUES ('last_reset_ist_date', today_ist::text, now())
-  ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now();
+  INSERT INTO demo_meta (key, value, last_active_at, updated_at)
+  VALUES ('last_reset_ist_date', today_ist::text, now(), now())
+  ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, last_active_at = now(), updated_at = now();
 
   INSERT INTO audit_logs (id, actor_id, actor_name, actor_role, action, resource_id, booking_id, detail, metadata)
   VALUES (
@@ -263,7 +259,7 @@ BEGIN
     'Room Office', 'admin', 'seed.initialized',
     '22222222-2222-4222-8222-222222222201',
     NULL,
-    'Seeded 7 rooms relative to now(): open key window (when 8am-10pm IST), pending request, active key_out, overdue + warned next booking, and returned.',
-    '{"branch":"rooms"}'::jsonb
+    'Seeded 7 lecture halls relative to now() with realistic campus event purposes.',
+    '{"branch":"polish"}'::jsonb
   ) ON CONFLICT (id) DO NOTHING;
 END $$;

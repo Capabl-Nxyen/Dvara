@@ -20,8 +20,10 @@ import type {
   ConflictAlternative,
   ConflictPayload,
   CostBreakdown,
+  DoorSignData,
   FacultySummary,
   FreeSlot,
+  NavCounts,
   Room,
   RoomAllocationView,
   RoomCondition,
@@ -377,39 +379,154 @@ export async function runLazySweep(): Promise<{ expiredHoldIds: string[]; noShow
 }
 
 /**
- * In DEMO_MODE === 'true', the first request of a new IST day automatically
- * resets demo bookings under an advisory transaction lock.
+ * In DEMO_MODE === 'true', the first request of a new IST day OR after 60 idle minutes
+ * automatically resets demo bookings under an advisory transaction lock.
  * The HTTP endpoint POST /api/admin/reset-demo remains strictly admin-only.
  */
 let lastCheckedIstDate = "";
+let lastTouchMs = 0;
 export async function ensureDailyDemoReset(): Promise<void> {
   if (process.env.DEMO_MODE !== "true") return;
   const today = todayIstDate();
-  if (lastCheckedIstDate === today) return;
+  const nowMs = Date.now();
+  // Avoid querying demo_meta on every rapid click within 60 seconds of the same day
+  if (lastCheckedIstDate === today && nowMs - lastTouchMs < 60_000) return;
 
   try {
-    const check = await query<{ value: string }>(
-      `SELECT value FROM demo_meta WHERE key = 'last_reset_ist_date'`
+    const check = await query<{ value: string; idle_minutes: number }>(
+      `SELECT value, EXTRACT(EPOCH FROM (now() - last_active_at)) / 60.0 AS idle_minutes
+       FROM demo_meta WHERE key = 'last_reset_ist_date'`
     );
-    if (check.rows[0]?.value === today) {
+    const row = check.rows[0];
+    const needsReset = !row || row.value !== today || Number(row.idle_minutes) >= 60;
+
+    if (!needsReset) {
       lastCheckedIstDate = today;
+      lastTouchMs = nowMs;
+      await query(`UPDATE demo_meta SET last_active_at = now() WHERE key = 'last_reset_ist_date'`).catch(() => {});
       return;
     }
 
     await withTransaction(async (client) => {
       await client.query(`SELECT pg_advisory_xact_lock(hashtext('slotlock:daily-reset'))`);
-      const inner = await client.query<{ value: string }>(
-        `SELECT value FROM demo_meta WHERE key = 'last_reset_ist_date'`
+      const inner = await client.query<{ value: string; idle_minutes: number }>(
+        `SELECT value, EXTRACT(EPOCH FROM (now() - last_active_at)) / 60.0 AS idle_minutes
+         FROM demo_meta WHERE key = 'last_reset_ist_date'`
       );
-      if (inner.rows[0]?.value === today) {
+      const innerRow = inner.rows[0];
+      if (innerRow && innerRow.value === today && Number(innerRow.idle_minutes) < 60) {
         return;
       }
-      await resetDemoDataInTx(client, SYSTEM_ACTOR, "demo.daily_auto_reset");
+      await resetDemoDataInTx(client, SYSTEM_ACTOR, "demo.idle_auto_reset");
     });
     lastCheckedIstDate = today;
+    lastTouchMs = nowMs;
   } catch {
     // Non-fatal if demo_meta table isn't migrated yet
   }
+}
+
+export async function getNavCounts(user: SessionUser): Promise<NavCounts> {
+  const [reqRes, bookRes, deskRes] = await Promise.all([
+    user.role === "faculty"
+      ? query<{ c: number }>(`SELECT count(*)::int AS c FROM bookings WHERE faculty_id = $1 AND status = 'held'`, [user.id])
+      : query<{ c: number }>(`SELECT count(*)::int AS c FROM bookings WHERE status = 'held'`),
+    query<{ c: number }>(
+      `SELECT count(*)::int AS c FROM bookings WHERE user_id = $1 AND status IN ('held', 'confirmed', 'key_out')`,
+      [user.id]
+    ),
+    query<{ c: number }>(`SELECT count(*)::int AS c FROM bookings WHERE status IN ('confirmed', 'key_out')`),
+  ]);
+  return {
+    requests: reqRes.rows[0]?.c ?? 0,
+    bookings: bookRes.rows[0]?.c ?? 0,
+    desk: deskRes.rows[0]?.c ?? 0,
+  };
+}
+
+/** Public read-only door sign for /room/[slug]: NO names, NO roll numbers, NO emails. */
+export async function getDoorSign(roomParam: string): Promise<DoorSignData | null> {
+  await ensureDailyDemoReset();
+  await runLazySweep().catch(() => {});
+
+  const decoded = decodeURIComponent(roomParam).trim().toLowerCase();
+  const slugified = decoded.replace(/\s+/g, "-");
+  const roomRes = await query<RoomRow>(
+    `SELECT id, slug, name, location_label, capacity, has_projector, buffer_minutes, is_operational, status_note
+     FROM resources
+     WHERE lower(slug) = $1 OR lower(name) = $2
+     LIMIT 1`,
+    [slugified, decoded]
+  );
+  if (!roomRes.rows[0]) return null;
+  const room = mapRoom(roomRes.rows[0]);
+
+  const nowIso = new Date().toISOString();
+  const todayIst = todayIstDate();
+  const { dayEndIso } = getDayBoundsIso(todayIst);
+
+  const allocRes = await query<{
+    starts_at: string;
+    ends_at: string;
+    purpose: string;
+    status: BookingStatus;
+  }>(
+    `SELECT a.starts_at, a.ends_at, b.purpose, a.status
+     FROM booking_allocations a
+     JOIN bookings b ON b.id = a.booking_id
+     WHERE a.resource_id = $1
+       AND a.status IN ('held', 'confirmed', 'key_out', 'maintenance')
+       AND a.effective_until > $2::timestamptz
+     ORDER BY a.starts_at ASC
+     LIMIT 6`,
+    [room.id, nowIso]
+  );
+
+  const nowMs = Date.now();
+  const activeNow = allocRes.rows.find(
+    (a) => new Date(a.starts_at).getTime() <= nowMs && new Date(a.ends_at).getTime() > nowMs
+  );
+  const nextUp = allocRes.rows.find((a) => new Date(a.starts_at).getTime() > nowMs);
+
+  let state: DoorSignData["state"] = "free";
+  let headline: string;
+  if (activeNow) {
+    if (activeNow.status === "maintenance") {
+      state = "blocked";
+      headline = `Blocked until ${formatIstTime12(new Date(activeNow.ends_at).toISOString())}`;
+    } else {
+      state = "in_use";
+      headline = `In use until ${formatIstTime12(new Date(activeNow.ends_at).toISOString())}`;
+    }
+  } else if (nextUp) {
+    state = "free";
+    const nextStart = new Date(nextUp.starts_at).toISOString();
+    const sameDay = todayIstDate(new Date(nextStart)) === todayIst;
+    headline = sameDay
+      ? `Free until ${formatIstTime12(nextStart)}`
+      : `Free until ${formatIstTime12(dayEndIso)}`;
+  } else {
+    state = "free";
+    headline = `Free until ${formatIstTime12(dayEndIso)}`;
+  }
+
+  const upcoming = allocRes.rows
+    .filter((a) => todayIstDate(new Date(a.starts_at)) === todayIst || new Date(a.starts_at).getTime() <= nowMs)
+    .slice(0, 3)
+    .map((a) => ({
+      startsAt: new Date(a.starts_at).toISOString(),
+      endsAt: new Date(a.ends_at).toISOString(),
+      purpose: a.purpose,
+      status: a.status,
+    }));
+
+  return {
+    room,
+    state,
+    headline,
+    upcoming,
+    checkedAt: nowIso,
+  };
 }
 
 export async function listRooms(): Promise<Room[]> {
@@ -1728,8 +1845,8 @@ async function resetDemoDataInTx(
           'CS23BTECH1101', 'Computer Science',
           open_s, open_s + interval '60 minutes',
           true, 534, '{"note":"Open key pickup demo"}'::jsonb,
-          'confirmed', 'Lambda hackathon team sync',
-          'Approved for club meeting', now() - interval '2 hours', '11111111-1111-4111-8111-111111111102',
+          'confirmed', 'Astronomy club stargazing briefing',
+          'Approved for club meet', now() - interval '2 hours', '11111111-1111-4111-8111-111111111102',
           '482715', open_s - interval '15 minutes', open_s + interval '20 minutes',
           'seed-lh5-open-window'
         );
@@ -1751,7 +1868,7 @@ async function resetDemoDataInTx(
         'EE23BTECH1104', 'Electrical Engineering',
         date_trunc('minute', now() - interval '4 hours'),
         date_trunc('minute', now() - interval '3 hours'),
-        true, 0, 'returned', 'Algorithms study group session',
+        true, 0, 'returned', 'OS lab doubt-clearing session',
         'Approved', now() - interval '12 hours', '11111111-1111-4111-8111-111111111102',
         '248190',
         date_trunc('minute', now() - interval '255 minutes'),
@@ -1776,7 +1893,7 @@ async function resetDemoDataInTx(
         'EE23BTECH1104', 'Electrical Engineering',
         date_trunc('minute', now() - interval '100 minutes'),
         date_trunc('minute', now() - interval '40 minutes'),
-        false, 0, 'key_out', 'Robotics wiring workshop',
+        false, 0, 'key_out', 'Robotics club wiring session',
         'Approved', now() - interval '8 hours', '11111111-1111-4111-8111-111111111102',
         '519304',
         date_trunc('minute', now() - interval '115 minutes'),
@@ -1800,7 +1917,7 @@ async function resetDemoDataInTx(
         'EE23BTECH1104', 'Electrical Engineering',
         date_trunc('minute', now() + interval '90 minutes'),
         date_trunc('minute', now() + interval '150 minutes'),
-        true, 534, 'confirmed', 'Systems reading group',
+        true, 534, 'confirmed', 'Distributed systems reading group',
         'Approved', now() - interval '2 hours', '11111111-1111-4111-8111-111111111102',
         '731504',
         date_trunc('minute', now() + interval '75 minutes'),
@@ -1823,7 +1940,7 @@ async function resetDemoDataInTx(
         'EE23BTECH1104', 'Electrical Engineering',
         date_trunc('minute', now() - interval '25 minutes'),
         date_trunc('minute', now() + interval '35 minutes'),
-        false, 0, 'key_out', 'Design club critique',
+        false, 0, 'key_out', 'Photography club print critique',
         'Approved', now() - interval '4 hours', '11111111-1111-4111-8111-111111111102',
         '604218',
         date_trunc('minute', now() - interval '40 minutes'),
@@ -1846,7 +1963,7 @@ async function resetDemoDataInTx(
         date_trunc('minute', now() + interval '4 hours'),
         date_trunc('minute', now() + interval '5 hours'),
         false, 217, 'held', now() + interval '2 hours',
-        'Coding club mock interview prep', 'seed-lh2-pending-kavita'
+        'Placement mock interview debrief', 'seed-lh2-pending-kavita'
       );
       INSERT INTO booking_allocations (id, booking_id, resource_id, starts_at, ends_at, buffer_minutes, status)
       VALUES ('44444444-4444-4444-8444-444444444405', '33333333-3333-4333-8333-333333333305', '22222222-2222-4222-8222-222222222202',
@@ -1863,7 +1980,7 @@ async function resetDemoDataInTx(
         date_trunc('minute', now() + interval '6 hours'),
         date_trunc('minute', now() + interval '7 hours'),
         true, 534, 'held', now() + interval '4 hours',
-        'IEEE hardware talk rehearsal', 'seed-lh3-pending-rohan'
+        'PCB layout workshop rehearsal', 'seed-lh3-pending-rohan'
       );
       INSERT INTO booking_allocations (id, booking_id, resource_id, starts_at, ends_at, buffer_minutes, status)
       VALUES ('44444444-4444-4444-8444-444444444406', '33333333-3333-4333-8333-333333333306', '22222222-2222-4222-8222-222222222203',
@@ -1888,9 +2005,9 @@ async function resetDemoDataInTx(
       VALUES ('66666666-6666-4666-8666-666666666601', '11111111-1111-4111-8111-111111111106', NULL,
               'Previous semester: room left uncleaned after club meeting', now() - interval '9 days');
 
-      INSERT INTO demo_meta (key, value, updated_at)
-      VALUES ('last_reset_ist_date', today_ist::text, now())
-      ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now();
+      INSERT INTO demo_meta (key, value, last_active_at, updated_at)
+      VALUES ('last_reset_ist_date', today_ist::text, now(), now())
+      ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, last_active_at = now(), updated_at = now();
     END $$;
   `);
 

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { COOKIE_NAME, encodeSessionCookie, isDemoModeEnabled } from "@/lib/auth";
-import { DEMO_USERS } from "@/lib/types";
+import { DEMO_PERSONAS, type DemoPersonaKey } from "@/lib/types";
 import { demoLoginSchema } from "@/lib/validation";
 
 export async function POST(req: Request) {
@@ -10,11 +10,12 @@ export async function POST(req: Request) {
   try {
     const parsed = demoLoginSchema.safeParse(await req.json());
     if (!parsed.success) {
-      return NextResponse.json({ error: "Invalid role." }, { status: 400 });
+      return NextResponse.json({ error: "Invalid persona." }, { status: 400 });
     }
-    const user = DEMO_USERS[parsed.data.role];
+    const key: DemoPersonaKey = parsed.data.personaKey ?? (parsed.data.role as DemoPersonaKey);
+    const user = DEMO_PERSONAS[key];
     const res = NextResponse.json({ user });
-    res.cookies.set(COOKIE_NAME, encodeSessionCookie(parsed.data.role), {
+    res.cookies.set(COOKIE_NAME, encodeSessionCookie(key), {
       httpOnly: true,
       sameSite: "lax",
       secure: process.env.NODE_ENV === "production",

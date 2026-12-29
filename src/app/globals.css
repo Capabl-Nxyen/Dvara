@@ -7,6 +7,7 @@
   --color-brass: #8a6212;
   --color-line: #d9ddd6;
   --color-alert: #b42318;
+  --radius-control: 4px;
   --font-sans: var(--font-atkinson), "Atkinson Hyperlegible", ui-sans-serif, system-ui, sans-serif;
   --font-mono: var(--font-atkinson), "Atkinson Hyperlegible", ui-sans-serif, system-ui, sans-serif;
 }
@@ -18,6 +19,11 @@
   --brass: #8a6212;
   --line: #d9ddd6;
   --alert: #b42318;
+}
+
+html {
+  scrollbar-gutter: stable;
+  background-color: var(--paper);
 }
 
 html,
@@ -34,13 +40,18 @@ body {
   outline-offset: 2px;
 }
 
+/* Single corner radius across interactive surfaces */
+.radius {
+  border-radius: 4px;
+}
+
 /* Patterned status surfaces — never color alone */
 .pattern-pending {
-  background-color: #fbf5e6;
+  background-color: #f5f6f2;
   background-image: repeating-linear-gradient(
     -45deg,
-    rgba(138, 98, 18, 0.28),
-    rgba(138, 98, 18, 0.28) 3px,
+    rgba(138, 98, 18, 0.3),
+    rgba(138, 98, 18, 0.3) 3px,
     transparent 3px,
     transparent 7px
   );
@@ -51,7 +62,7 @@ body {
 }
 
 .pattern-blocked {
-  background-color: #eceee9;
+  background-color: #f5f6f2;
   background-image:
     repeating-linear-gradient(
       45deg,
@@ -71,6 +82,12 @@ body {
 
 .tabular {
   font-variant-numeric: tabular-nums;
+}
+
+/* Calm skeleton loading bars using existing hairline colour */
+.skeleton {
+  background-color: var(--line);
+  border-radius: 4px;
 }
 
 @media (prefers-reduced-motion: reduce) {
