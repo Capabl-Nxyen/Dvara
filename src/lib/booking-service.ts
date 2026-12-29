@@ -1,30 +1,34 @@
+import crypto from "node:crypto";
 import type { PoolClient } from "pg";
+import { estimateBookingCost } from "./cost";
+import { getPgErrorCode, getPgErrorDetail, isPgExclusionViolation, isPgUniqueViolation, query, withTransaction } from "./db";
+import { evaluateStrikes, MAX_OPEN_REQUESTS, STRIKE_LIMIT } from "./guardrails";
 import {
-  getPgErrorCode,
-  getPgErrorDetail,
-  isPgExclusionViolation,
-  isPgUniqueViolation,
-  query,
-  withTransaction,
-} from "./db";
-import {
-  formatIstRange,
-  getDayBoundsIso,
-  istToIso,
-  todayIstDate,
-} from "./time";
+  evaluateKeyWindow,
+  generateKeyCode,
+  getApprovalExpiryIso,
+  getKeyValidityWindow,
+  isKeyOverdue,
+  MAX_WRONG_KEY_ATTEMPTS,
+} from "./key-custody";
+import { canTransition, type TransitionActor } from "./state-machine";
+import { formatIstRange12, formatIstTime12, getDayBoundsIso, istToIso, todayIstDate } from "./time";
 import type {
-  AllocationView,
   AuditLogEntry,
-  AvailabilityResponse,
   BookingStatus,
   BookingView,
+  ConflictAlternative,
   ConflictPayload,
+  CostBreakdown,
+  FacultySummary,
   FreeSlot,
-  Resource,
-  ResourceCategory,
+  Room,
+  RoomAllocationView,
+  RoomCondition,
+  RoomRibbonData,
   SessionUser,
-  SweepResult,
+  StrikeRecord,
+  StudentStanding,
 } from "./types";
 
 export class SlotLockError extends Error {
@@ -38,347 +42,156 @@ export class SlotLockError extends Error {
   }
 }
 
-interface ResourceRow {
+const SYSTEM_ACTOR: SessionUser = {
+  id: "11111111-1111-4111-8111-111111111103",
+  email: "admin@example.org",
+  fullName: "System Scheduler (Lazy)",
+  rollNo: null,
+  role: "admin",
+  department: "System",
+};
+
+interface RoomRow {
   id: string;
   slug: string;
   name: string;
-  category: ResourceCategory;
   location_label: string;
-  description: string;
-  capacity_label: string;
+  capacity: number;
+  has_projector: boolean;
   buffer_minutes: number;
-  max_duration_m: number;
   is_operational: boolean;
   status_note: string | null;
-  is_add_on: boolean;
 }
 
-function mapResource(row: ResourceRow): Resource {
+function mapRoom(row: RoomRow): Room {
   return {
     id: row.id,
     slug: row.slug,
     name: row.name,
-    category: row.category,
     locationLabel: row.location_label,
-    description: row.description,
-    capacityLabel: row.capacity_label,
+    capacity: row.capacity,
+    hasProjector: row.has_projector,
     bufferMinutes: row.buffer_minutes,
-    maxDurationMinutes: row.max_duration_m,
     isOperational: row.is_operational,
     statusNote: row.status_note,
-    isAddOn: row.is_add_on,
   };
 }
 
-export async function listResources(category?: ResourceCategory): Promise<Resource[]> {
-  const params: unknown[] = [];
-  let sql = `
-    SELECT id, slug, name, category, location_label, description,
-           capacity_label, buffer_minutes, max_duration_m,
-           is_operational, status_note, is_add_on
-    FROM resources
-  `;
-  if (category) {
-    params.push(category);
-    sql += ` WHERE category = $1`;
-  }
-  sql += ` ORDER BY is_add_on ASC, category ASC, name ASC`;
-  const res = await query<ResourceRow>(sql, params);
-  return res.rows.map(mapResource);
-}
-
-export async function getResourceById(resourceId: string): Promise<Resource | null> {
-  const res = await query<ResourceRow>(
-    `SELECT id, slug, name, category, location_label, description,
-            capacity_label, buffer_minutes, max_duration_m,
-            is_operational, status_note, is_add_on
-     FROM resources WHERE id = $1`,
-    [resourceId]
-  );
-  return res.rows[0] ? mapResource(res.rows[0]) : null;
-}
-
-interface AllocationRow {
+interface BookingRow {
   id: string;
-  booking_id: string;
-  resource_id: string;
-  resource_name: string;
-  resource_slug: string;
-  starts_at: string;
-  ends_at: string;
-  effective_until: string;
-  buffer_minutes: number;
-  status: BookingStatus;
-  purpose: string;
-  team_tag: string | null;
-  user_id: string;
-  user_name: string;
-  user_role: SessionUser["role"];
-  hold_expires_at: string | null;
-  is_expired_hold: boolean;
-}
-
-function mapAllocation(row: AllocationRow): AllocationView {
-  return {
-    id: row.id,
-    bookingId: row.booking_id,
-    resourceId: row.resource_id,
-    resourceName: row.resource_name,
-    resourceSlug: row.resource_slug,
-    startsAt: new Date(row.starts_at).toISOString(),
-    endsAt: new Date(row.ends_at).toISOString(),
-    effectiveUntil: new Date(row.effective_until).toISOString(),
-    bufferMinutes: row.buffer_minutes,
-    status: row.status,
-    purpose: row.purpose,
-    teamTag: row.team_tag,
-    userId: row.user_id,
-    userName: row.user_name,
-    userRole: row.user_role,
-    holdExpiresAt: row.hold_expires_at ? new Date(row.hold_expires_at).toISOString() : null,
-    isExpiredHold: Boolean(row.is_expired_hold),
-  };
-}
-
-function computeFreeSlots(
-  dateIst: string,
-  allocations: AllocationView[],
-  durationMinutes: number,
-  bufferMinutes: number,
-  limit = 4,
-  preferAfterIso?: string
-): FreeSlot[] {
-  const { dayStartIso, dayEndIso } = getDayBoundsIso(dateIst);
-  const startBound = new Date(dayStartIso).getTime();
-  const endBound = new Date(dayEndIso).getTime();
-  const active = allocations
-    .filter((a) => ["held", "confirmed", "checked_in", "maintenance"].includes(a.status))
-    .map((a) => ({
-      start: new Date(a.startsAt).getTime(),
-      end: new Date(a.effectiveUntil).getTime(),
-    }));
-
-  const preferMs = preferAfterIso ? new Date(preferAfterIso).getTime() : startBound;
-  const stepMs = 30 * 60_000;
-  const durMs = Math.max(30, durationMinutes) * 60_000;
-  const bufMs = Math.max(0, bufferMinutes) * 60_000;
-
-  const candidates: Array<{ start: number; end: number; dist: number }> = [];
-  for (let t = startBound; t + durMs <= endBound; t += stepMs) {
-    const candidateEffectiveEnd = t + durMs + bufMs;
-    const overlaps = active.some((a) => t < a.end && candidateEffectiveEnd > a.start);
-    if (!overlaps) {
-      candidates.push({
-        start: t,
-        end: t + durMs,
-        dist: Math.abs(t - preferMs) + (t < preferMs ? 15 * 60_000 : 0),
-      });
-    }
-  }
-
-  // Sort closest to preferred time first, keep distinct non-overlapping suggestions when possible
-  candidates.sort((a, b) => a.dist - b.dist);
-  const picked: FreeSlot[] = [];
-  for (const c of candidates) {
-    if (picked.length >= limit) break;
-    const startsAt = new Date(c.start).toISOString();
-    const endsAt = new Date(c.end).toISOString();
-    if (picked.some((p) => new Date(p.startsAt).getTime() === c.start)) continue;
-    picked.push({ startsAt, endsAt, label: formatIstRange(startsAt, endsAt) });
-  }
-  return picked.sort(
-    (a, b) => new Date(a.startsAt).getTime() - new Date(b.startsAt).getTime()
-  );
-}
-
-export async function getResourceAvailability(
-  resourceId: string,
-  dateIst: string
-): Promise<AvailabilityResponse> {
-  const resource = await getResourceById(resourceId);
-  if (!resource) {
-    throw new SlotLockError(404, { error: "Resource not found." });
-  }
-
-  const { dayStartIso, dayEndIso } = getDayBoundsIso(dateIst);
-  // Uses the GiST index idx_alloc_resource_period via period && tstzrange(...)
-  const res = await query<AllocationRow>(
-    `SELECT a.id, a.booking_id, a.resource_id, r.name AS resource_name, r.slug AS resource_slug,
-            a.starts_at, a.ends_at, a.effective_until, a.buffer_minutes, a.status,
-            b.purpose, b.team_tag, b.user_id, u.full_name AS user_name, u.role AS user_role,
-            b.hold_expires_at,
-            (a.status = 'held' AND b.hold_expires_at IS NOT NULL AND b.hold_expires_at < now()) AS is_expired_hold
-     FROM booking_allocations a
-     JOIN bookings b ON b.id = a.booking_id
-     JOIN resources r ON r.id = a.resource_id
-     JOIN users u ON u.id = b.user_id
-     WHERE a.resource_id = $1
-       AND a.status IN ('held', 'confirmed', 'checked_in', 'maintenance')
-       AND a.period && tstzrange($2::timestamptz, $3::timestamptz, '[)')
-     ORDER BY a.starts_at ASC`,
-    [resourceId, dayStartIso, dayEndIso]
-  );
-
-  const allocations = res.rows.map(mapAllocation);
-  const freeSlots = resource.isOperational
-    ? computeFreeSlots(dateIst, allocations, 60, resource.bufferMinutes, 6, istToIso(dateIst, "17:00"))
-    : [];
-
-  return {
-    resource,
-    dateIst,
-    allocations,
-    freeSlots,
-    serverTime: new Date().toISOString(),
-  };
-}
-
-interface BookingJoinRow {
-  id: string;
+  room_id: string;
+  room_name: string;
+  room_location: string;
+  room_capacity: number;
+  room_has_projector: boolean;
   user_id: string;
   user_name: string;
   user_email: string;
-  user_role: SessionUser["role"];
+  roll_no: string | null;
+  department: string;
+  faculty_id: string | null;
+  faculty_name: string | null;
+  faculty_email: string | null;
   starts_at: string;
   ends_at: string;
+  av_needed: boolean;
+  cost_estimate_inr: number;
+  cost_breakdown: CostBreakdown | null;
   status: BookingStatus;
   hold_expires_at: string | null;
-  is_expired_hold: boolean;
   purpose: string;
-  team_tag: string | null;
-  idempotency_key: string | null;
-  cancelled_reason: string | null;
+  decision_reason: string | null;
+  decided_at: string | null;
+  nudge_count: number;
+  last_nudged_at: string | null;
+  key_code: string | null;
+  key_valid_from: string | null;
+  key_valid_until: string | null;
+  key_failed_attempts: number;
+  key_locked: boolean;
+  key_issued_at: string | null;
+  key_returned_at: string | null;
+  room_condition: RoomCondition | null;
+  condition_note: string | null;
   created_at: string;
   updated_at: string;
-  allocations: BookingView["allocations"];
 }
 
-function mapBookingJoin(row: BookingJoinRow): BookingView {
+function mapBooking(row: BookingRow, overdueRooms?: Map<string, { endsAt: string; userName: string }>): BookingView {
+  const startsAt = new Date(row.starts_at).toISOString();
+  const endsAt = new Date(row.ends_at).toISOString();
+  const overdue = isKeyOverdue(row.status, endsAt);
+  const roomOverdue = overdueRooms?.get(row.room_id);
+  const overdueWarning =
+    roomOverdue && (row.status === "confirmed" || row.status === "held") && !overdue
+      ? `Previous key for ${row.room_name} is still out (ended ${formatIstTime12(roomOverdue.endsAt)}). Check with Security Desk.`
+      : null;
+
   return {
     id: row.id,
+    roomId: row.room_id,
+    roomName: row.room_name,
+    roomLocation: row.room_location,
+    roomCapacity: row.room_capacity,
+    roomHasProjector: row.room_has_projector,
     userId: row.user_id,
     userName: row.user_name,
     userEmail: row.user_email,
-    userRole: row.user_role,
-    startsAt: new Date(row.starts_at).toISOString(),
-    endsAt: new Date(row.ends_at).toISOString(),
+    rollNo: row.roll_no,
+    department: row.department,
+    facultyId: row.faculty_id,
+    facultyName: row.faculty_name,
+    facultyEmail: row.faculty_email,
+    startsAt,
+    endsAt,
+    avNeeded: row.av_needed,
+    costEstimateInr: row.cost_estimate_inr,
+    costBreakdown: row.cost_breakdown ?? null,
     status: row.status,
     holdExpiresAt: row.hold_expires_at ? new Date(row.hold_expires_at).toISOString() : null,
-    isExpiredHold: Boolean(row.is_expired_hold),
     purpose: row.purpose,
-    teamTag: row.team_tag,
-    idempotencyKey: row.idempotency_key,
-    cancelledReason: row.cancelled_reason,
+    decisionReason: row.decision_reason,
+    decidedAt: row.decided_at ? new Date(row.decided_at).toISOString() : null,
+    nudgeCount: row.nudge_count,
+    lastNudgedAt: row.last_nudged_at ? new Date(row.last_nudged_at).toISOString() : null,
+    keyCode: row.key_code,
+    keyValidFrom: row.key_valid_from ? new Date(row.key_valid_from).toISOString() : null,
+    keyValidUntil: row.key_valid_until ? new Date(row.key_valid_until).toISOString() : null,
+    keyFailedAttempts: row.key_failed_attempts,
+    keyLocked: row.key_locked,
+    keyIssuedAt: row.key_issued_at ? new Date(row.key_issued_at).toISOString() : null,
+    keyReturnedAt: row.key_returned_at ? new Date(row.key_returned_at).toISOString() : null,
+    roomCondition: row.room_condition,
+    conditionNote: row.condition_note,
+    isOverdue: overdue,
+    overdueWarning,
     createdAt: new Date(row.created_at).toISOString(),
     updatedAt: new Date(row.updated_at).toISOString(),
-    allocations: row.allocations.map((a) => ({
-      ...a,
-      effectiveUntil: new Date(a.effectiveUntil).toISOString(),
-    })),
   };
 }
 
-export async function getBookingById(bookingId: string, client?: PoolClient): Promise<BookingView | null> {
-  const exec = client ? client.query.bind(client) : query;
-  const res = await exec<BookingJoinRow>(
-    `SELECT b.id, b.user_id, u.full_name AS user_name, u.email AS user_email, u.role AS user_role,
-            b.starts_at, b.ends_at, b.status, b.hold_expires_at,
-            (b.status = 'held' AND b.hold_expires_at IS NOT NULL AND b.hold_expires_at < now()) AS is_expired_hold,
-            b.purpose, b.team_tag, b.idempotency_key, b.cancelled_reason, b.created_at, b.updated_at,
-            COALESCE(
-              json_agg(
-                json_build_object(
-                  'id', a.id,
-                  'resourceId', a.resource_id,
-                  'resourceName', r.name,
-                  'resourceSlug', r.slug,
-                  'locationLabel', r.location_label,
-                  'bufferMinutes', a.buffer_minutes,
-                  'effectiveUntil', a.effective_until,
-                  'status', a.status
-                ) ORDER BY r.is_add_on ASC, r.name ASC
-              ) FILTER (WHERE a.id IS NOT NULL),
-              '[]'::json
-            ) AS allocations
-     FROM bookings b
-     JOIN users u ON u.id = b.user_id
-     LEFT JOIN booking_allocations a ON a.booking_id = b.id
-     LEFT JOIN resources r ON r.id = a.resource_id
-     WHERE b.id = $1
-     GROUP BY b.id, u.full_name, u.email, u.role`,
-    [bookingId]
-  );
-  return res.rows[0] ? mapBookingJoin(res.rows[0]) : null;
-}
-
-export async function listBookings(filters: {
-  userId?: string;
-  resourceId?: string;
-  dateIst?: string;
-  includeInactive?: boolean;
-  limit?: number;
-}): Promise<BookingView[]> {
-  const where: string[] = [];
-  const params: unknown[] = [];
-
-  if (filters.userId) {
-    params.push(filters.userId);
-    where.push(`b.user_id = $${params.length}`);
-  }
-  if (filters.resourceId) {
-    params.push(filters.resourceId);
-    where.push(
-      `EXISTS (SELECT 1 FROM booking_allocations fa WHERE fa.booking_id = b.id AND fa.resource_id = $${params.length})`
-    );
-  }
-  if (filters.dateIst) {
-    const { dayStartIso, dayEndIso } = getDayBoundsIso(filters.dateIst);
-    params.push(dayStartIso, dayEndIso);
-    where.push(
-      `tstzrange(b.starts_at, b.ends_at, '[)') && tstzrange($${params.length - 1}::timestamptz, $${params.length}::timestamptz, '[)')`
-    );
-  }
-  if (!filters.includeInactive) {
-    where.push(`b.status IN ('held', 'confirmed', 'checked_in', 'maintenance')`);
-  }
-
-  params.push(filters.limit ?? 50);
-  const res = await query<BookingJoinRow>(
-    `SELECT b.id, b.user_id, u.full_name AS user_name, u.email AS user_email, u.role AS user_role,
-            b.starts_at, b.ends_at, b.status, b.hold_expires_at,
-            (b.status = 'held' AND b.hold_expires_at IS NOT NULL AND b.hold_expires_at < now()) AS is_expired_hold,
-            b.purpose, b.team_tag, b.idempotency_key, b.cancelled_reason, b.created_at, b.updated_at,
-            COALESCE(
-              json_agg(
-                json_build_object(
-                  'id', a.id,
-                  'resourceId', a.resource_id,
-                  'resourceName', r.name,
-                  'resourceSlug', r.slug,
-                  'locationLabel', r.location_label,
-                  'bufferMinutes', a.buffer_minutes,
-                  'effectiveUntil', a.effective_until,
-                  'status', a.status
-                ) ORDER BY r.is_add_on ASC, r.name ASC
-              ) FILTER (WHERE a.id IS NOT NULL),
-              '[]'::json
-            ) AS allocations
-     FROM bookings b
-     JOIN users u ON u.id = b.user_id
-     LEFT JOIN booking_allocations a ON a.booking_id = b.id
-     LEFT JOIN resources r ON r.id = a.resource_id
-     ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
-     GROUP BY b.id, u.full_name, u.email, u.role
-     ORDER BY b.starts_at ASC, b.created_at DESC
-     LIMIT $${params.length}`,
-    params
-  );
-
-  return res.rows.map(mapBookingJoin);
-}
+const BOOKING_SELECT = `
+  SELECT b.id, a.resource_id AS room_id, r.name AS room_name, r.location_label AS room_location,
+         r.capacity AS room_capacity, r.has_projector AS room_has_projector,
+         b.user_id, u.full_name AS user_name, u.email AS user_email, b.roll_no, b.department,
+         b.faculty_id, f.full_name AS faculty_name, f.email AS faculty_email,
+         b.starts_at, b.ends_at, b.av_needed, b.cost_estimate_inr, b.cost_breakdown,
+         b.status, b.hold_expires_at, b.purpose, b.decision_reason, b.decided_at,
+         b.nudge_count, b.last_nudged_at,
+         b.key_code, b.key_valid_from, b.key_valid_until, b.key_failed_attempts, b.key_locked,
+         b.key_issued_at, b.key_returned_at, b.room_condition, b.condition_note,
+         b.created_at, b.updated_at
+  FROM bookings b
+  JOIN booking_allocations a ON a.booking_id = b.id
+  JOIN resources r ON r.id = a.resource_id
+  JOIN users u ON u.id = b.user_id
+  LEFT JOIN users f ON f.id = b.faculty_id
+`;
 
 async function writeAudit(
-  actor: SessionUser,
+  actorName: string,
+  actorRole: string,
+  actorId: string | null,
   action: string,
   detail: string,
   opts?: {
@@ -394,9 +207,9 @@ async function writeAudit(
     `INSERT INTO audit_logs (actor_id, actor_name, actor_role, action, resource_id, booking_id, sqlstate, detail, metadata)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb)`,
     [
-      actor.id,
-      actor.fullName,
-      actor.role,
+      actorId,
+      actorName,
+      actorRole,
       action,
       opts?.resourceId ?? null,
       opts?.bookingId ?? null,
@@ -407,66 +220,599 @@ async function writeAudit(
   );
 }
 
-async function sweepExpiredHoldsInTx(client: PoolClient): Promise<string[]> {
-  const expired = await client.query<{ id: string }>(
-    `UPDATE bookings
-     SET status = 'expired', updated_at = now(), cancelled_reason = 'Tentative hold expired'
-     WHERE status = 'held' AND hold_expires_at < now()
-     RETURNING id`
-  );
-  const ids = expired.rows.map((r) => r.id);
-  if (ids.length > 0) {
-    await client.query(
-      `UPDATE booking_allocations
-       SET status = 'expired'
-       WHERE booking_id = ANY($1::uuid[]) AND status = 'held'`,
-      [ids]
-    );
+/**
+ * Single authoritative transition executor backed by src/lib/state-machine.ts.
+ * Every move is validated against ALLOWED_TRANSITIONS, updates both bookings &
+ * booking_allocations atomically, and writes an audit_logs entry.
+ */
+async function executeTransitionInTx(
+  client: PoolClient,
+  opts: {
+    bookingId: string;
+    to: BookingStatus;
+    actor: TransitionActor;
+    actorUser: SessionUser;
+    reason?: string | null;
+    extraSetSql?: string;
+    extraParams?: unknown[];
+    auditAction?: string;
+    auditDetail?: string;
+    metadata?: Record<string, unknown>;
   }
-  return ids;
-}
+): Promise<{ bookingId: string; from: BookingStatus; roomId: string; purpose: string; userId: string }> {
+  const curRes = await client.query<{
+    id: string;
+    status: BookingStatus;
+    purpose: string;
+    user_id: string;
+    resource_id: string;
+    room_name: string;
+  }>(
+    `SELECT b.id, b.status, b.purpose, b.user_id, a.resource_id, r.name AS room_name
+     FROM bookings b
+     JOIN booking_allocations a ON a.booking_id = b.id
+     JOIN resources r ON r.id = a.resource_id
+     WHERE b.id = $1
+     FOR UPDATE OF b`,
+    [opts.bookingId]
+  );
 
-export async function sweepExpiredHolds(actor: SessionUser): Promise<SweepResult> {
-  const ids = await withTransaction(async (client) => {
-    const swept = await sweepExpiredHoldsInTx(client);
-    if (swept.length > 0) {
-      await writeAudit(
-        actor,
-        "holds.swept",
-        `Expired ${swept.length} stale tentative hold(s) and released slots back into active inventory.`,
-        { metadata: { bookingIds: swept }, client }
-      );
+  const cur = curRes.rows[0];
+  if (!cur) {
+    throw new SlotLockError(404, { error: "Booking not found." });
+  }
+
+  const check = canTransition(cur.status, opts.to, opts.actor);
+  if (!check.allowed) {
+    throw new SlotLockError(cur.status === opts.to ? 409 : cur.status === "held" || cur.status === "confirmed" || cur.status === "key_out" ? 403 : 409, {
+      error: check.reason ?? `Cannot move from ${cur.status} to ${opts.to}.`,
+      code: "INVALID_TRANSITION",
+    });
+  }
+
+  const params: unknown[] = [opts.bookingId, opts.to, cur.status];
+  let setClause = `status = $2, updated_at = now()`;
+  if (opts.extraSetSql && opts.extraParams) {
+    // Callers pass placeholders starting at $4
+    setClause += `, ${opts.extraSetSql}`;
+    params.push(...opts.extraParams);
+  }
+
+  const updated = await client.query(
+    `UPDATE bookings SET ${setClause} WHERE id = $1 AND status = $3`,
+    params
+  );
+  if (updated.rowCount === 0) {
+    throw new SlotLockError(409, {
+      error: `Booking status changed concurrently; please refresh.`,
+      code: "INVALID_TRANSITION",
+    });
+  }
+
+  await client.query(`UPDATE booking_allocations SET status = $2 WHERE booking_id = $1`, [
+    opts.bookingId,
+    opts.to,
+  ]);
+
+  await writeAudit(
+    opts.actorUser.fullName,
+    opts.actor,
+    opts.actor === "system" ? null : opts.actorUser.id,
+    opts.auditAction ?? `booking.${cur.status}_to_${opts.to}`,
+    opts.auditDetail ??
+      `${cur.room_name} ("${cur.purpose}"): ${cur.status} → ${opts.to}${opts.reason ? ` (${opts.reason})` : ""}`,
+    {
+      resourceId: cur.resource_id,
+      bookingId: cur.id,
+      metadata: { from: cur.status, to: opts.to, reason: opts.reason ?? null, ...(opts.metadata ?? {}) },
+      client,
     }
-    return swept;
-  });
+  );
 
   return {
-    sweptCount: ids.length,
-    bookingIds: ids,
-    ranAt: new Date().toISOString(),
+    bookingId: cur.id,
+    from: cur.status,
+    roomId: cur.resource_id,
+    purpose: cur.purpose,
+    userId: cur.user_id,
   };
 }
 
-export interface CreateBookingInput {
-  resourceIds: string[];
+/** Lazy expiry for stale faculty approvals and uncollected keys (no-show -> 1 strike). */
+export async function runLazyExpiryInTx(client: PoolClient): Promise<{
+  expiredHoldIds: string[];
+  noShowIds: string[];
+}> {
+  const staleHolds = await client.query<{ id: string }>(
+    `SELECT id FROM bookings WHERE status = 'held' AND hold_expires_at < now() FOR UPDATE SKIP LOCKED`
+  );
+  const expiredHoldIds: string[] = [];
+  for (const row of staleHolds.rows) {
+    await executeTransitionInTx(client, {
+      bookingId: row.id,
+      to: "expired",
+      actor: "system",
+      actorUser: SYSTEM_ACTOR,
+      extraSetSql: `decision_reason = 'Expired with no faculty response'`,
+      extraParams: [],
+      auditAction: "approval.expired",
+    });
+    expiredHoldIds.push(row.id);
+  }
+
+  const missedKeys = await client.query<{ id: string; user_id: string; purpose: string }>(
+    `SELECT id, user_id, purpose FROM bookings
+     WHERE status = 'confirmed' AND key_valid_until IS NOT NULL AND key_valid_until < now()
+     FOR UPDATE SKIP LOCKED`
+  );
+  const noShowIds: string[] = [];
+  for (const row of missedKeys.rows) {
+    await executeTransitionInTx(client, {
+      bookingId: row.id,
+      to: "no_show",
+      actor: "system",
+      actorUser: SYSTEM_ACTOR,
+      extraSetSql: `decision_reason = 'Key not collected within 20 min of start'`,
+      extraParams: [],
+      auditAction: "key.no_show",
+    });
+    await client.query(
+      `INSERT INTO strikes (user_id, booking_id, reason) VALUES ($1, $2, $3)`,
+      [row.user_id, row.id, `No-show: key not collected within 20 min for "${row.purpose}"`]
+    );
+    await writeAudit("System Scheduler (Lazy)", "system", null, "strike.issued", `Strike issued for no-show on "${row.purpose}".`, {
+      bookingId: row.id,
+      metadata: { userId: row.user_id, cause: "no_show" },
+      client,
+    });
+    noShowIds.push(row.id);
+  }
+
+  return { expiredHoldIds, noShowIds };
+}
+
+export async function runLazySweep(): Promise<{ expiredHoldIds: string[]; noShowIds: string[]; ranAt: string }> {
+  const res = await withTransaction((client) => runLazyExpiryInTx(client));
+  return { ...res, ranAt: new Date().toISOString() };
+}
+
+export async function listRooms(): Promise<Room[]> {
+  const res = await query<RoomRow>(
+    `SELECT id, slug, name, location_label, capacity, has_projector, buffer_minutes, is_operational, status_note
+     FROM resources ORDER BY name ASC`
+  );
+  return res.rows.map(mapRoom);
+}
+
+export async function listFaculty(): Promise<FacultySummary[]> {
+  const res = await query<{ id: string; full_name: string; email: string; department: string }>(
+    `SELECT id, full_name, email, department FROM users WHERE role = 'faculty' ORDER BY full_name ASC`
+  );
+  return res.rows.map((r) => ({
+    id: r.id,
+    fullName: r.full_name,
+    email: r.email,
+    department: r.department,
+  }));
+}
+
+function computeFreeRanges(
+  dateIst: string,
+  allocations: RoomAllocationView[],
+  nowMs = Date.now()
+): { freeRanges: FreeSlot[]; nextFreeHour: FreeSlot | null } {
+  const { dayStartIso, dayEndIso } = getDayBoundsIso(dateIst);
+  const startBound = new Date(dayStartIso).getTime();
+  const endBound = new Date(dayEndIso).getTime();
+
+  const busy = allocations
+    .filter((a) => ["held", "confirmed", "key_out", "maintenance"].includes(a.status))
+    .map((a) => ({
+      s: Math.max(startBound, new Date(a.startsAt).getTime()),
+      e: Math.min(endBound, new Date(a.effectiveUntil).getTime()),
+    }))
+    .filter((x) => x.e > x.s)
+    .sort((a, b) => a.s - b.s);
+
+  // Merge overlapping busy windows
+  const merged: Array<{ s: number; e: number }> = [];
+  for (const b of busy) {
+    const last = merged[merged.length - 1];
+    if (last && b.s <= last.e) {
+      last.e = Math.max(last.e, b.e);
+    } else {
+      merged.push({ ...b });
+    }
+  }
+
+  const freeRanges: FreeSlot[] = [];
+  let cursor = startBound;
+  for (const b of merged) {
+    if (b.s > cursor) {
+      const startsAt = new Date(cursor).toISOString();
+      const endsAt = new Date(b.s).toISOString();
+      freeRanges.push({ startsAt, endsAt, label: formatIstRange12(startsAt, endsAt) });
+    }
+    cursor = Math.max(cursor, b.e);
+  }
+  if (cursor < endBound) {
+    const startsAt = new Date(cursor).toISOString();
+    const endsAt = new Date(endBound).toISOString();
+    freeRanges.push({ startsAt, endsAt, label: formatIstRange12(startsAt, endsAt) });
+  }
+
+  // Pick next free 1-hour slot at least 2h ahead (or first 1h free range if date is future)
+  const earliestAllowedMs = Math.max(startBound, Math.ceil((nowMs + 2 * 60 * 60_000) / 1_800_000) * 1_800_000);
+  let nextFreeHour: FreeSlot | null = null;
+  for (const fr of freeRanges) {
+    const fs = new Date(fr.startsAt).getTime();
+    const fe = new Date(fr.endsAt).getTime();
+    const candStart = Math.max(fs, earliestAllowedMs);
+    if (candStart + 3_600_000 <= fe) {
+      const startsAt = new Date(candStart).toISOString();
+      const endsAt = new Date(candStart + 3_600_000).toISOString();
+      nextFreeHour = { startsAt, endsAt, label: formatIstRange12(startsAt, endsAt) };
+      break;
+    }
+  }
+  // Fallback to first 1h inside the day if user is browsing past cutoff
+  if (!nextFreeHour) {
+    for (const fr of freeRanges) {
+      const fs = new Date(fr.startsAt).getTime();
+      const fe = new Date(fr.endsAt).getTime();
+      if (fs + 3_600_000 <= fe) {
+        const startsAt = new Date(fs).toISOString();
+        const endsAt = new Date(fs + 3_600_000).toISOString();
+        nextFreeHour = { startsAt, endsAt, label: formatIstRange12(startsAt, endsAt) };
+        break;
+      }
+    }
+  }
+
+  return { freeRanges, nextFreeHour };
+}
+
+export async function getRoomsRibbon(dateIst: string): Promise<{
+  dateIst: string;
+  rooms: RoomRibbonData[];
+  faculty: FacultySummary[];
+  serverTime: string;
+}> {
+  await runLazySweep().catch(() => {});
+
+  const { dayStartIso, dayEndIso } = getDayBoundsIso(dateIst);
+  const [roomsRes, allocRes, faculty] = await Promise.all([
+    query<RoomRow>(
+      `SELECT id, slug, name, location_label, capacity, has_projector, buffer_minutes, is_operational, status_note
+       FROM resources ORDER BY name ASC`
+    ),
+    query<{
+      id: string;
+      booking_id: string;
+      resource_id: string;
+      room_name: string;
+      starts_at: string;
+      ends_at: string;
+      effective_until: string;
+      status: BookingStatus;
+      purpose: string;
+      user_id: string;
+      user_name: string;
+      roll_no: string | null;
+      department: string;
+      faculty_id: string | null;
+      faculty_name: string | null;
+      hold_expires_at: string | null;
+    }>(
+      `SELECT a.id, a.booking_id, a.resource_id, r.name AS room_name,
+              a.starts_at, a.ends_at, a.effective_until, a.status,
+              b.purpose, b.user_id, u.full_name AS user_name, b.roll_no, b.department,
+              b.faculty_id, f.full_name AS faculty_name, b.hold_expires_at
+       FROM booking_allocations a
+       JOIN bookings b ON b.id = a.booking_id
+       JOIN resources r ON r.id = a.resource_id
+       JOIN users u ON u.id = b.user_id
+       LEFT JOIN users f ON f.id = b.faculty_id
+       WHERE a.status IN ('held', 'confirmed', 'key_out', 'maintenance')
+         AND a.period && tstzrange($1::timestamptz, $2::timestamptz, '[)')
+       ORDER BY a.starts_at ASC`,
+      [dayStartIso, dayEndIso]
+    ),
+    listFaculty(),
+  ]);
+
+  const byRoom = new Map<string, RoomAllocationView[]>();
+  for (const row of allocRes.rows) {
+    const endsAt = new Date(row.ends_at).toISOString();
+    const view: RoomAllocationView = {
+      id: row.id,
+      bookingId: row.booking_id,
+      roomId: row.resource_id,
+      roomName: row.room_name,
+      startsAt: new Date(row.starts_at).toISOString(),
+      endsAt,
+      effectiveUntil: new Date(row.effective_until).toISOString(),
+      status: row.status,
+      purpose: row.purpose,
+      userId: row.user_id,
+      userName: row.user_name,
+      rollNo: row.roll_no,
+      department: row.department,
+      facultyId: row.faculty_id,
+      facultyName: row.faculty_name,
+      holdExpiresAt: row.hold_expires_at ? new Date(row.hold_expires_at).toISOString() : null,
+      isOverdue: isKeyOverdue(row.status, endsAt),
+    };
+    const arr = byRoom.get(row.resource_id) ?? [];
+    arr.push(view);
+    byRoom.set(row.resource_id, arr);
+  }
+
+  const rooms: RoomRibbonData[] = roomsRes.rows.map((r) => {
+    const room = mapRoom(r);
+    const allocations = byRoom.get(room.id) ?? [];
+    const { freeRanges, nextFreeHour } = room.isOperational
+      ? computeFreeRanges(dateIst, allocations)
+      : { freeRanges: [], nextFreeHour: null };
+    return { room, allocations, freeRanges, nextFreeHour };
+  });
+
+  return { dateIst, rooms, faculty, serverTime: new Date().toISOString() };
+}
+
+async function loadOverdueRoomsMap(): Promise<Map<string, { endsAt: string; userName: string }>> {
+  const res = await query<{ room_id: string; ends_at: string; user_name: string }>(
+    `SELECT a.resource_id AS room_id, b.ends_at, u.full_name AS user_name
+     FROM bookings b
+     JOIN booking_allocations a ON a.booking_id = b.id
+     JOIN users u ON u.id = b.user_id
+     WHERE b.status = 'key_out' AND b.ends_at + interval '15 minutes' < now()`
+  );
+  const map = new Map<string, { endsAt: string; userName: string }>();
+  for (const r of res.rows) {
+    map.set(r.room_id, { endsAt: new Date(r.ends_at).toISOString(), userName: r.user_name });
+  }
+  return map;
+}
+
+export async function getBookingById(bookingId: string, client?: PoolClient): Promise<BookingView | null> {
+  const exec = client ? client.query.bind(client) : query;
+  const res = await exec<BookingRow>(`${BOOKING_SELECT} WHERE b.id = $1`, [bookingId]);
+  if (!res.rows[0]) return null;
+  const overdueRooms = client ? undefined : await loadOverdueRoomsMap();
+  return mapBooking(res.rows[0], overdueRooms);
+}
+
+export async function listBookings(filters: {
+  userId?: string;
+  facultyId?: string;
+  deskOnly?: boolean;
+  status?: BookingStatus;
+  includeAll?: boolean;
+  dateIst?: string;
+  limit?: number;
+}): Promise<BookingView[]> {
+  await runLazySweep().catch(() => {});
+
+  const where: string[] = [];
+  const params: unknown[] = [];
+
+  if (filters.userId) {
+    params.push(filters.userId);
+    where.push(`b.user_id = $${params.length}`);
+  }
+  if (filters.facultyId) {
+    params.push(filters.facultyId);
+    where.push(`b.faculty_id = $${params.length}`);
+  }
+  if (filters.deskOnly) {
+    where.push(`b.status IN ('confirmed', 'key_out', 'returned')`);
+  }
+  if (filters.status) {
+    params.push(filters.status);
+    where.push(`b.status = $${params.length}`);
+  } else if (!filters.includeAll && !filters.deskOnly && !filters.userId && !filters.facultyId) {
+    where.push(`b.status IN ('held', 'confirmed', 'key_out', 'maintenance')`);
+  }
+  if (filters.dateIst) {
+    const { dayStartIso, dayEndIso } = getDayBoundsIso(filters.dateIst);
+    params.push(dayStartIso, dayEndIso);
+    where.push(
+      `tstzrange(b.starts_at, b.ends_at, '[)') && tstzrange($${params.length - 1}::timestamptz, $${params.length}::timestamptz, '[)')`
+    );
+  }
+
+  params.push(filters.limit ?? 80);
+  const [res, overdueRooms] = await Promise.all([
+    query<BookingRow>(
+      `${BOOKING_SELECT}
+       ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
+       ORDER BY
+         CASE b.status WHEN 'key_out' THEN 0 WHEN 'confirmed' THEN 1 WHEN 'held' THEN 2 ELSE 3 END,
+         b.starts_at ASC
+       LIMIT $${params.length}`,
+      params
+    ),
+    loadOverdueRoomsMap(),
+  ]);
+
+  return res.rows.map((r) => mapBooking(r, overdueRooms));
+}
+
+async function computeConflictAlternatives(
+  room: RoomRow,
+  startsAtIso: string,
+  endsAtIso: string
+): Promise<ConflictAlternative[]> {
+  const dateIst = todayIstDate(new Date(startsAtIso));
+  const durMs = new Date(endsAtIso).getTime() - new Date(startsAtIso).getTime();
+  const ribbon = await getRoomsRibbon(dateIst);
+  const alts: ConflictAlternative[] = [];
+
+  // 1. Same room next free slot of same duration
+  const thisRoom = ribbon.rooms.find((x) => x.room.id === room.id);
+  if (thisRoom) {
+    const targetMs = new Date(startsAtIso).getTime();
+    for (const fr of thisRoom.freeRanges) {
+      const fs = new Date(fr.startsAt).getTime();
+      const fe = new Date(fr.endsAt).getTime();
+      const s = Math.max(fs, targetMs);
+      if (s + durMs <= fe && s !== targetMs) {
+        const sIso = new Date(s).toISOString();
+        const eIso = new Date(s + durMs).toISOString();
+        alts.push({
+          type: "same_room",
+          roomId: room.id,
+          roomName: room.name,
+          startsAt: sIso,
+          endsAt: eIso,
+          label: `${formatIstRange12(sIso, eIso)}`,
+        });
+        break;
+      }
+    }
+  }
+
+  // 2. Another free room at the exact same window
+  const sMs = new Date(startsAtIso).getTime();
+  const eMs = new Date(endsAtIso).getTime();
+  for (const other of ribbon.rooms) {
+    if (other.room.id === room.id || !other.room.isOperational) continue;
+    const isBusy = other.allocations.some(
+      (a) => sMs < new Date(a.effectiveUntil).getTime() && eMs > new Date(a.startsAt).getTime()
+    );
+    if (!isBusy) {
+      alts.push({
+        type: "other_room",
+        roomId: other.room.id,
+        roomName: other.room.name,
+        startsAt: startsAtIso,
+        endsAt: endsAtIso,
+        label: `${other.room.name} at ${formatIstTime12(startsAtIso)}`,
+      });
+      if (alts.length >= 2) break;
+    }
+  }
+
+  return alts;
+}
+
+export async function getStudentStanding(userId: string): Promise<StudentStanding> {
+  await runLazySweep().catch(() => {});
+
+  const [openRes, strikesRes] = await Promise.all([
+    query<{ count: number }>(
+      `SELECT count(*)::int AS count FROM bookings WHERE user_id = $1 AND status = 'held'`,
+      [userId]
+    ),
+    query<{
+      id: string;
+      user_id: string;
+      user_name: string;
+      roll_no: string | null;
+      booking_id: string | null;
+      reason: string;
+      created_at: string;
+      cleared_at: string | null;
+      cleared_by_name: string | null;
+      clear_reason: string | null;
+    }>(
+      `SELECT s.id, s.user_id, u.full_name AS user_name, u.roll_no, s.booking_id, s.reason,
+              s.created_at, s.cleared_at, cb.full_name AS cleared_by_name, s.clear_reason
+       FROM strikes s
+       JOIN users u ON u.id = s.user_id
+       LEFT JOIN users cb ON cb.id = s.cleared_by
+       WHERE s.user_id = $1
+       ORDER BY s.created_at DESC`,
+      [userId]
+    ),
+  ]);
+
+  const nowMs = Date.now();
+  const windowStart = nowMs - 30 * 24 * 60 * 60_000;
+  const evalResult = evaluateStrikes(
+    strikesRes.rows.map((s) => ({
+      createdAt: new Date(s.created_at).toISOString(),
+      clearedAt: s.cleared_at ? new Date(s.cleared_at).toISOString() : null,
+    })),
+    nowMs
+  );
+
+  return {
+    openRequestCount: openRes.rows[0]?.count ?? 0,
+    maxOpenRequests: MAX_OPEN_REQUESTS,
+    activeStrikeCount: evalResult.activeCount,
+    strikeLimit: STRIKE_LIMIT,
+    suspendedUntil: evalResult.suspendedUntil,
+    strikes: strikesRes.rows.map((s) => ({
+      id: s.id,
+      userId: s.user_id,
+      userName: s.user_name,
+      rollNo: s.roll_no,
+      bookingId: s.booking_id,
+      reason: s.reason,
+      createdAt: new Date(s.created_at).toISOString(),
+      clearedAt: s.cleared_at ? new Date(s.cleared_at).toISOString() : null,
+      clearedByName: s.cleared_by_name,
+      clearReason: s.clear_reason,
+      isActiveWindow: !s.cleared_at && new Date(s.created_at).getTime() >= windowStart,
+    })),
+  };
+}
+
+export async function listAllStrikes(): Promise<StrikeRecord[]> {
+  const res = await query<{
+    id: string;
+    user_id: string;
+    user_name: string;
+    roll_no: string | null;
+    booking_id: string | null;
+    reason: string;
+    created_at: string;
+    cleared_at: string | null;
+    cleared_by_name: string | null;
+    clear_reason: string | null;
+  }>(
+    `SELECT s.id, s.user_id, u.full_name AS user_name, u.roll_no, s.booking_id, s.reason,
+            s.created_at, s.cleared_at, cb.full_name AS cleared_by_name, s.clear_reason
+     FROM strikes s
+     JOIN users u ON u.id = s.user_id
+     LEFT JOIN users cb ON cb.id = s.cleared_by
+     ORDER BY s.cleared_at IS NOT NULL ASC, s.created_at DESC`
+  );
+  const windowStart = Date.now() - 30 * 24 * 60 * 60_000;
+  return res.rows.map((s) => ({
+    id: s.id,
+    userId: s.user_id,
+    userName: s.user_name,
+    rollNo: s.roll_no,
+    bookingId: s.booking_id,
+    reason: s.reason,
+    createdAt: new Date(s.created_at).toISOString(),
+    clearedAt: s.cleared_at ? new Date(s.cleared_at).toISOString() : null,
+    clearedByName: s.cleared_by_name,
+    clearReason: s.clear_reason,
+    isActiveWindow: !s.cleared_at && new Date(s.created_at).getTime() >= windowStart,
+  }));
+}
+
+export interface CreateRoomRequestInput {
+  roomId: string;
   startsAt: string;
   endsAt: string;
   purpose: string;
-  teamTag?: string | null;
-  mode: "confirmed" | "held";
-  holdMinutes?: number;
+  facultyId: string;
+  rollNo: string;
+  department: string;
+  avNeeded: boolean;
   idempotencyKey?: string;
-  runOpportunisticSweep?: boolean;
 }
 
-export async function createBooking(
+export async function createRoomRequest(
   actor: SessionUser,
-  input: CreateBookingInput
-): Promise<{ booking: BookingView; idempotentReplay: boolean; sweptBeforeInsert: number }> {
-  // Sorted order guarantees deterministic lock acquisition and prevents multi-resource deadlocks
-  const uniqueResourceIds = [...new Set(input.resourceIds)].sort();
-
-  // Fast idempotency lookup before opening a write transaction
+  input: CreateRoomRequestInput
+): Promise<{ booking: BookingView; idempotentReplay: boolean }> {
+  // Fast idempotency check
   if (input.idempotencyKey) {
     const existing = await query<{ id: string }>(
       `SELECT id FROM bookings WHERE idempotency_key = $1`,
@@ -474,130 +820,152 @@ export async function createBooking(
     );
     if (existing.rows[0]) {
       const booking = await getBookingById(existing.rows[0].id);
-      if (booking) {
-        return { booking, idempotentReplay: true, sweptBeforeInsert: 0 };
-      }
+      if (booking) return { booking, idempotentReplay: true };
     }
   }
 
-  // Track which resource was being allocated when an exclusion violation fires
-  let activeResource: ResourceRow | undefined;
+  // Disallow requests starting within 2h so approval hold_expires_at is never already in the past
+  const startMs = new Date(input.startsAt).getTime();
+  if (startMs <= Date.now() + 2 * 60 * 60_000) {
+    throw new SlotLockError(400, {
+      error: "Requests must start at least 2 hours from now so faculty has time to approve.",
+    });
+  }
+
+  let targetRoom: RoomRow | undefined;
 
   const runAttempt = () =>
     withTransaction(async (client) => {
-      // Acquire per-resource advisory transaction locks in sorted ID order first
-      for (const rid of uniqueResourceIds) {
-        await client.query("SELECT pg_advisory_xact_lock(hashtext($1::text))", [rid]);
-      }
+      // 1. Lock the requesting user's row FIRST (serializes quota check across parallel requests)
+      await client.query(`SELECT id FROM users WHERE id = $1 FOR UPDATE`, [actor.id]);
 
-      // Opportunistically clear expired holds so stale rows don't falsely reject a booking
-      let sweptIds: string[] = [];
-      if (input.runOpportunisticSweep !== false) {
-        sweptIds = await sweepExpiredHoldsInTx(client);
-      }
+      // 2. Acquire sorted advisory transaction lock on roomId
+      await client.query(`SELECT pg_advisory_xact_lock(hashtext($1::text))`, [input.roomId]);
 
-      const resourcesRes = await client.query<ResourceRow>(
-        `SELECT id, slug, name, category, location_label, description,
-                capacity_label, buffer_minutes, max_duration_m,
-                is_operational, status_note, is_add_on
-         FROM resources
-         WHERE id = ANY($1::uuid[])
-         ORDER BY is_add_on ASC, id ASC`,
-        [uniqueResourceIds]
+      // 3. Lazy sweep stale holds and no-show keys inside the transaction
+      await runLazyExpiryInTx(client);
+
+      // 4. Verify room exists and is operational
+      const roomRes = await client.query<RoomRow>(
+        `SELECT id, slug, name, location_label, capacity, has_projector, buffer_minutes, is_operational, status_note
+         FROM resources WHERE id = $1`,
+        [input.roomId]
       );
-
-      if (resourcesRes.rows.length !== uniqueResourceIds.length) {
-        throw new SlotLockError(404, { error: "One or more selected resources do not exist." });
+      targetRoom = roomRes.rows[0];
+      if (!targetRoom) {
+        throw new SlotLockError(404, { error: "Selected room does not exist." });
+      }
+      if (!targetRoom.is_operational) {
+        throw new SlotLockError(409, {
+          error: `${targetRoom.name} is temporarily offline.`,
+          code: "ROOM_OFFLINE",
+        });
       }
 
-      for (const r of resourcesRes.rows) {
-        if (!r.is_operational) {
-          throw new SlotLockError(409, {
-            error: `${r.name} is currently offline${r.status_note ? ` (${r.status_note})` : ""}.`,
-            code: "RESOURCE_OFFLINE",
-            conflictingResource: { id: r.id, name: r.name, bufferMinutes: r.buffer_minutes },
-          });
-        }
+      // 5. Verify faculty exists
+      const facRes = await client.query<{ id: string; full_name: string }>(
+        `SELECT id, full_name FROM users WHERE id = $1 AND role = 'faculty'`,
+        [input.facultyId]
+      );
+      if (!facRes.rows[0]) {
+        throw new SlotLockError(400, { error: "Select a valid faculty in charge." });
       }
 
-      const holdMinutes = input.holdMinutes ?? 15;
-      const holdExpiresAt =
-        input.mode === "held"
-          ? new Date(Date.now() + holdMinutes * 60_000).toISOString()
-          : null;
+      // 6. Guardrail: 3 strikes in 30 days -> 7-day suspension
+      const strikesRes = await client.query<{ created_at: string; cleared_at: string | null }>(
+        `SELECT created_at, cleared_at FROM strikes WHERE user_id = $1`,
+        [actor.id]
+      );
+      const standing = evaluateStrikes(
+        strikesRes.rows.map((s) => ({
+          createdAt: new Date(s.created_at).toISOString(),
+          clearedAt: s.cleared_at ? new Date(s.cleared_at).toISOString() : null,
+        }))
+      );
+      if (standing.isSuspended && standing.suspendedUntil) {
+        throw new SlotLockError(403, {
+          error: `Booking paused until ${formatIstDateLabelShort(standing.suspendedUntil)} after 3 strikes in 30 days. Contact Room Office to appeal.`,
+          code: "STRIKE_SUSPENDED",
+        });
+      }
+
+      // 7. Guardrail: max 2 open (held) requests per student (checked under user row FOR UPDATE lock!)
+      const openRes = await client.query<{ count: number }>(
+        `SELECT count(*)::int AS count FROM bookings WHERE user_id = $1 AND status = 'held'`,
+        [actor.id]
+      );
+      if ((openRes.rows[0]?.count ?? 0) >= MAX_OPEN_REQUESTS) {
+        throw new SlotLockError(409, {
+          error: `You already have ${MAX_OPEN_REQUESTS} open requests waiting for approval. Cancel one or wait for faculty response.`,
+          code: "QUOTA_EXCEEDED",
+        });
+      }
+
+      const cost = estimateBookingCost(input.startsAt, input.endsAt, input.avNeeded);
+      const holdExpiresAt = getApprovalExpiryIso(input.startsAt);
 
       const bookingRes = await client.query<{ id: string }>(
-        `INSERT INTO bookings (user_id, starts_at, ends_at, status, hold_expires_at, purpose, team_tag, idempotency_key)
-         VALUES ($1, $2::timestamptz, $3::timestamptz, $4, $5::timestamptz, $6, $7, $8)
+        `INSERT INTO bookings (
+           user_id, faculty_id, roll_no, department, starts_at, ends_at,
+           av_needed, cost_estimate_inr, cost_breakdown, status, hold_expires_at,
+           purpose, idempotency_key
+         ) VALUES ($1,$2,$3,$4,$5::timestamptz,$6::timestamptz,$7,$8,$9::jsonb,'held',$10::timestamptz,$11,$12)
          RETURNING id`,
         [
           actor.id,
+          input.facultyId,
+          input.rollNo,
+          input.department,
           input.startsAt,
           input.endsAt,
-          input.mode,
+          input.avNeeded,
+          cost.totalInr,
+          JSON.stringify(cost),
           holdExpiresAt,
           input.purpose,
-          input.teamTag ?? null,
           input.idempotencyKey ?? null,
         ]
       );
-
       const bookingId = bookingRes.rows[0].id;
 
-      // Insert one allocation per resource inside the SAME transaction.
-      // If ANY resource triggers 23P01, PostgreSQL rolls back the entire bundle atomically.
-      for (const r of resourcesRes.rows) {
-        activeResource = r;
-        await client.query(
-          `INSERT INTO booking_allocations (booking_id, resource_id, starts_at, ends_at, buffer_minutes, status)
-           VALUES ($1, $2, $3::timestamptz, $4::timestamptz, $5, $6)`,
-          [bookingId, r.id, input.startsAt, input.endsAt, r.buffer_minutes, input.mode]
-        );
-      }
+      await client.query(
+        `INSERT INTO booking_allocations (booking_id, resource_id, starts_at, ends_at, buffer_minutes, status)
+         VALUES ($1,$2,$3::timestamptz,$4::timestamptz,$5,'held')`,
+        [bookingId, targetRoom.id, input.startsAt, input.endsAt, targetRoom.buffer_minutes]
+      );
 
-      const resourceNames = resourcesRes.rows.map((r) => r.name).join(" + ");
       await writeAudit(
-        actor,
-        uniqueResourceIds.length > 1 ? "booking.bundle_created" : "booking.created",
-        `${input.mode === "held" ? "Held" : "Confirmed"} ${resourceNames} for ${formatIstRange(input.startsAt, input.endsAt)} — "${input.purpose}".`,
+        actor.fullName,
+        actor.role,
+        actor.id,
+        "booking.requested",
+        `Requested ${targetRoom.name} for ${formatIstRange12(input.startsAt, input.endsAt)} — awaiting ${facRes.rows[0].full_name}.`,
         {
-          resourceId: resourcesRes.rows[0].id,
+          resourceId: targetRoom.id,
           bookingId,
-          metadata: {
-            resourceIds: uniqueResourceIds,
-            mode: input.mode,
-            holdMinutes: input.mode === "held" ? holdMinutes : undefined,
-            sweptBeforeInsert: sweptIds.length,
-          },
+          metadata: { avNeeded: input.avNeeded, costEstimateInr: cost.totalInr, holdExpiresAt },
           client,
         }
       );
 
       const booking = await getBookingById(bookingId, client);
-      if (!booking) throw new Error("Failed to load inserted booking.");
-      return { booking, idempotentReplay: false, sweptBeforeInsert: sweptIds.length };
+      if (!booking) throw new Error("Failed to load created request.");
+      return { booking, idempotentReplay: false };
     });
 
   try {
-    // Retry the transaction once if PostgreSQL reports deadlock_detected (40P01)
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
         return await runAttempt();
       } catch (err) {
         if (getPgErrorCode(err) === "40P01") {
           if (attempt === 0) continue;
-          await writeAudit(
-            actor,
-            "booking.deadlock_40p01",
-            `Transaction hit deadlock_detected (40P01) twice on ${formatIstRange(input.startsAt, input.endsAt)}; returned HTTP 409.`,
-            {
-              resourceId: uniqueResourceIds[0] ?? null,
-              sqlstate: "40P01",
-              metadata: { attemptedResourceIds: uniqueResourceIds },
-            }
-          ).catch(() => {});
+          await writeAudit(actor.fullName, actor.role, actor.id, "booking.deadlock_40p01", "Deadlock 40P01 retried once; returned 409.", {
+            resourceId: input.roomId,
+            sqlstate: "40P01",
+          }).catch(() => {});
           throw new SlotLockError(409, {
-            error: "Concurrent transaction contention (deadlock 40P01). Please retry.",
+            error: "Concurrent contention (40P01). Please tap Request room again.",
             code: "OVERLAP_CONFLICT",
             sqlstate: "40P01",
           });
@@ -605,11 +973,10 @@ export async function createBooking(
         throw err;
       }
     }
-    throw new Error("Unreachable retry exit");
+    throw new Error("Unreachable retry loop exit");
   } catch (err) {
     if (err instanceof SlotLockError) throw err;
 
-    // Handle idempotency key race cleanly without misreporting a busy slot
     if (isPgUniqueViolation(err) && input.idempotencyKey) {
       const existing = await query<{ id: string }>(
         `SELECT id FROM bookings WHERE idempotency_key = $1`,
@@ -617,70 +984,33 @@ export async function createBooking(
       );
       if (existing.rows[0]) {
         const booking = await getBookingById(existing.rows[0].id);
-        if (booking) {
-          return { booking, idempotentReplay: true, sweptBeforeInsert: 0 };
-        }
+        if (booking) return { booking, idempotentReplay: true };
       }
     }
 
-    // Kernel-level overlap rejection: SQLSTATE 23P01 (exclusion_violation)
     if (isPgExclusionViolation(err)) {
-      const durMin = Math.round(
-        (new Date(input.endsAt).getTime() - new Date(input.startsAt).getTime()) / 60_000
-      );
-      const dateIst = todayIstDate(new Date(input.startsAt));
-      let nearestFreeSlots: FreeSlot[] = [];
+      const alternatives = targetRoom
+        ? await computeConflictAlternatives(targetRoom, input.startsAt, input.endsAt).catch(() => [])
+        : [];
+      const altText =
+        alternatives.length > 0
+          ? ` Free: ${alternatives.map((a) => a.label).join(", or ")}.`
+          : " Try another time or room.";
 
-      if (activeResource) {
-        try {
-          const avail = await getResourceAvailability(activeResource.id, dateIst);
-          nearestFreeSlots = computeFreeSlots(
-            dateIst,
-            avail.allocations,
-            durMin,
-            activeResource.buffer_minutes,
-            3,
-            input.startsAt
-          );
-        } catch {
-          // keep conflict response fast even if suggestion lookup fails
-        }
-      }
-
-      const detailText =
-        uniqueResourceIds.length > 1
-          ? `Atomic multi-resource rollback on ${activeResource?.name ?? "resource"} (23P01) for ${formatIstRange(input.startsAt, input.endsAt)}.`
-          : `Rejected overlapping booking on ${activeResource?.name ?? "resource"} via EXCLUDE USING gist (23P01) for ${formatIstRange(input.startsAt, input.endsAt)}.`;
-
-      await writeAudit(actor, "booking.conflict_23p01", detailText, {
-        resourceId: activeResource?.id ?? null,
-        sqlstate: "23P01",
-        metadata: {
-          pgDetail: getPgErrorDetail(err),
-          attemptedResourceIds: uniqueResourceIds,
-          startsAt: input.startsAt,
-          endsAt: input.endsAt,
-        },
-      }).catch(() => {});
-
-      const bufferHint =
-        activeResource && activeResource.buffer_minutes > 0
-          ? ` (Note: includes ${activeResource.buffer_minutes}m turnover buffer enforced in PostgreSQL.)`
-          : "";
+      await writeAudit(
+        actor.fullName,
+        actor.role,
+        actor.id,
+        "booking.conflict_23p01",
+        `Blocked overlapping request on ${targetRoom?.name ?? "room"} (${formatIstRange12(input.startsAt, input.endsAt)}) via EXCLUDE USING gist.`,
+        { resourceId: targetRoom?.id ?? null, sqlstate: "23P01", metadata: { pgDetail: getPgErrorDetail(err) } }
+      ).catch(() => {});
 
       throw new SlotLockError(409, {
-        error: `Slot conflict on ${activeResource?.name ?? "selected resource"} — blocked atomically by PostgreSQL EXCLUDE USING gist.${bufferHint}`,
+        error: `${targetRoom?.name ?? "This room"} was just taken for ${formatIstRange12(input.startsAt, input.endsAt)}.${altText}`,
         code: "OVERLAP_CONFLICT",
-        sqlstate: getPgErrorCode(err) ?? "23P01",
-        conflictingResource: activeResource
-          ? {
-              id: activeResource.id,
-              name: activeResource.name,
-              bufferMinutes: activeResource.buffer_minutes,
-            }
-          : undefined,
-        conflictingWindow: { startsAt: input.startsAt, endsAt: input.endsAt },
-        nearestFreeSlots,
+        sqlstate: "23P01",
+        alternatives,
       });
     }
 
@@ -688,218 +1018,516 @@ export async function createBooking(
   }
 }
 
-export async function transitionBooking(
+function formatIstDateLabelShort(iso: string): string {
+  return new Intl.DateTimeFormat("en-IN", {
+    timeZone: "Asia/Kolkata",
+    day: "numeric",
+    month: "short",
+  }).format(new Date(iso));
+}
+
+export async function decideFacultyRequest(
   actor: SessionUser,
   bookingId: string,
-  targetStatus: "confirmed" | "checked_in" | "cancelled" | "no_show",
+  decision: "approve" | "reject",
   reason?: string
 ): Promise<BookingView> {
-  const allowedFrom: Record<typeof targetStatus, BookingStatus[]> = {
-    confirmed: ["held"],
-    checked_in: ["confirmed", "held"],
-    cancelled: ["held", "confirmed", "checked_in", "maintenance"],
-    no_show: ["confirmed", "held"],
-  };
+  if (actor.role !== "faculty" && actor.role !== "admin") {
+    throw new SlotLockError(403, { error: "Only faculty in charge or admin can decide requests." });
+  }
 
   return withTransaction(async (client) => {
-    const existingRes = await client.query<{
-      id: string;
-      user_id: string;
-      status: BookingStatus;
-      purpose: string;
-      starts_at: string;
-      ends_at: string;
-    }>(
-      `SELECT id, user_id, status, purpose, starts_at, ends_at FROM bookings WHERE id = $1`,
+    await runLazyExpiryInTx(client);
+
+    const rowRes = await client.query<{ faculty_id: string | null; starts_at: string; status: BookingStatus }>(
+      `SELECT faculty_id, starts_at, status FROM bookings WHERE id = $1 FOR UPDATE`,
       [bookingId]
     );
-    const existing = existingRes.rows[0];
-    if (!existing) {
-      throw new SlotLockError(404, { error: "Booking not found." });
+    const row = rowRes.rows[0];
+    if (!row) throw new SlotLockError(404, { error: "Request not found." });
+
+    if (actor.role === "faculty" && row.faculty_id !== actor.id) {
+      throw new SlotLockError(403, { error: "This request does not name you as faculty in charge." });
     }
 
-    const isOwner = existing.user_id === actor.id;
-    const isAdmin = actor.role === "admin";
-
-    if (targetStatus === "no_show" && !isAdmin) {
-      throw new SlotLockError(403, { error: "Only an Admin can mark a booking as No-Show." });
-    }
-    if (existing.status === "maintenance" && !isAdmin) {
-      throw new SlotLockError(403, { error: "Only an Admin can modify a maintenance block." });
-    }
-    if (!isOwner && !isAdmin) {
-      throw new SlotLockError(403, { error: "You can only modify your own bookings." });
-    }
-
-    // Conditional state transition prevents double-cancels or stale overwrites under concurrency
-    const updated = await client.query<{ id: string }>(
-      `UPDATE bookings
-       SET status = $2,
-           cancelled_reason = COALESCE($3, cancelled_reason),
-           hold_expires_at = CASE WHEN $2 = 'confirmed' THEN NULL ELSE hold_expires_at END,
-           updated_at = now()
-       WHERE id = $1 AND status = ANY($4::text[])
-       RETURNING id`,
-      [bookingId, targetStatus, reason ?? null, allowedFrom[targetStatus]]
-    );
-
-    if (updated.rowCount === 0) {
-      throw new SlotLockError(409, {
-        error: `Cannot transition booking from '${existing.status}' to '${targetStatus}'.`,
-        code: "INVALID_TRANSITION",
+    if (decision === "approve") {
+      const code = generateKeyCode();
+      const { validFrom, validUntil } = getKeyValidityWindow(new Date(row.starts_at).toISOString());
+      await executeTransitionInTx(client, {
+        bookingId,
+        to: "confirmed",
+        actor: actor.role,
+        actorUser: actor,
+        reason: reason || "Approved",
+        extraSetSql: `decision_reason = $4, decided_at = now(), decided_by = $5, hold_expires_at = NULL,
+                      key_code = $6, key_valid_from = $7::timestamptz, key_valid_until = $8::timestamptz,
+                      key_failed_attempts = 0, key_locked = false`,
+        extraParams: [reason || "Approved", actor.id, code, validFrom, validUntil],
+        auditAction: "approval.approved",
+        auditDetail: `Approved request and issued 6-digit key code (valid ${formatIstTime12(validFrom)}–${formatIstTime12(validUntil)}).`,
+      });
+    } else {
+      const finalReason = reason?.trim() || "Not approved";
+      await executeTransitionInTx(client, {
+        bookingId,
+        to: "rejected",
+        actor: actor.role,
+        actorUser: actor,
+        reason: finalReason,
+        extraSetSql: `decision_reason = $4, decided_at = now(), decided_by = $5, hold_expires_at = NULL`,
+        extraParams: [finalReason, actor.id],
+        auditAction: "approval.rejected",
       });
     }
 
+    const updated = await getBookingById(bookingId, client);
+    if (!updated) throw new Error("Failed to reload booking.");
+    return updated;
+  });
+}
+
+export async function recordNudge(actor: SessionUser, bookingId: string): Promise<BookingView> {
+  return withTransaction(async (client) => {
+    const cur = await client.query<{ user_id: string; faculty_id: string | null; status: BookingStatus }>(
+      `SELECT user_id, faculty_id, status FROM bookings WHERE id = $1`,
+      [bookingId]
+    );
+    if (!cur.rows[0]) throw new SlotLockError(404, { error: "Request not found." });
+    if (cur.rows[0].user_id !== actor.id && actor.role !== "admin") {
+      throw new SlotLockError(403, { error: "You can only nudge your own request." });
+    }
+    if (cur.rows[0].status !== "held") {
+      throw new SlotLockError(409, { error: "Only pending requests can be nudged." });
+    }
+
     await client.query(
-      `UPDATE booking_allocations SET status = $2 WHERE booking_id = $1`,
-      [bookingId, targetStatus]
+      `UPDATE bookings SET nudge_count = nudge_count + 1, last_nudged_at = now(), updated_at = now() WHERE id = $1`,
+      [bookingId]
     );
+    await writeAudit(actor.fullName, actor.role, actor.id, "approval.nudged", "Sent reminder link to faculty in charge.", {
+      bookingId,
+      client,
+    });
+    const updated = await getBookingById(bookingId, client);
+    if (!updated) throw new Error("Failed to reload booking.");
+    return updated;
+  });
+}
 
-    const releasedInventory = targetStatus === "cancelled" || targetStatus === "no_show";
-    await writeAudit(
-      actor,
-      `booking.${targetStatus}`,
-      `Transitioned "${existing.purpose}" (${existing.status} → ${targetStatus})${releasedInventory ? " — slot immediately released via partial GiST predicate." : "."}`,
-      {
-        bookingId,
-        metadata: { from: existing.status, to: targetStatus, reason: reason ?? null },
-        client,
+export async function cancelBooking(actor: SessionUser, bookingId: string, reason?: string): Promise<BookingView> {
+  return withTransaction(async (client) => {
+    const cur = await client.query<{ user_id: string }>(`SELECT user_id FROM bookings WHERE id = $1`, [bookingId]);
+    if (!cur.rows[0]) throw new SlotLockError(404, { error: "Booking not found." });
+    if (actor.role !== "admin" && cur.rows[0].user_id !== actor.id) {
+      throw new SlotLockError(403, { error: "You can only cancel your own booking." });
+    }
+
+    await executeTransitionInTx(client, {
+      bookingId,
+      to: "cancelled",
+      actor: actor.role,
+      actorUser: actor,
+      reason: reason || "Cancelled",
+      extraSetSql: `decision_reason = $4, hold_expires_at = NULL`,
+      extraParams: [reason || "Cancelled"],
+      auditAction: "booking.cancelled",
+    });
+
+    const updated = await getBookingById(bookingId, client);
+    if (!updated) throw new Error("Failed to reload booking.");
+    return updated;
+  });
+}
+
+export async function giveKeyWithCode(
+  actor: SessionUser,
+  bookingId: string,
+  enteredCode: string
+): Promise<BookingView> {
+  if (actor.role !== "security" && actor.role !== "admin") {
+    throw new SlotLockError(403, { error: "Only Security Desk or Admin can hand over keys." });
+  }
+
+  return withTransaction(async (client) => {
+    await runLazyExpiryInTx(client);
+
+    const res = await client.query<{
+      id: string;
+      status: BookingStatus;
+      key_code: string | null;
+      key_valid_from: string | null;
+      key_valid_until: string | null;
+      key_failed_attempts: number;
+      key_locked: boolean;
+      purpose: string;
+      room_name: string;
+      resource_id: string;
+    }>(
+      `SELECT b.id, b.status, b.key_code, b.key_valid_from, b.key_valid_until,
+              b.key_failed_attempts, b.key_locked, b.purpose, r.name AS room_name, a.resource_id
+       FROM bookings b
+       JOIN booking_allocations a ON a.booking_id = b.id
+       JOIN resources r ON r.id = a.resource_id
+       WHERE b.id = $1 FOR UPDATE OF b`,
+      [bookingId]
+    );
+    const row = res.rows[0];
+    if (!row) throw new SlotLockError(404, { error: "Booking not found." });
+
+    if (row.status === "no_show") {
+      throw new SlotLockError(409, {
+        error: `Too late: pickup window closed for ${row.room_name}. Marked no-show and slot freed.`,
+        code: "KEY_WINDOW_CLOSED",
+      });
+    }
+    if (row.status !== "confirmed") {
+      throw new SlotLockError(409, {
+        error: `Cannot give key while booking is "${row.status}".`,
+        code: "INVALID_TRANSITION",
+      });
+    }
+    if (row.key_locked) {
+      throw new SlotLockError(409, {
+        error: `Key code locked after ${MAX_WRONG_KEY_ATTEMPTS} wrong attempts. Ask Admin to reissue.`,
+        code: "KEY_CODE_LOCKED",
+        failedAttempts: row.key_failed_attempts,
+        remainingAttempts: 0,
+      });
+    }
+    if (row.key_valid_from && row.key_valid_until) {
+      const win = evaluateKeyWindow(
+        new Date(row.key_valid_from).toISOString(),
+        new Date(row.key_valid_until).toISOString()
+      );
+      if (win === "too_early") {
+        throw new SlotLockError(409, {
+          error: `Too early. Key pickup opens at ${formatIstTime12(new Date(row.key_valid_from).toISOString())}.`,
+          code: "KEY_WINDOW_CLOSED",
+        });
       }
+      if (win === "expired") {
+        throw new SlotLockError(409, {
+          error: `Pickup window closed at ${formatIstTime12(new Date(row.key_valid_until).toISOString())}.`,
+          code: "KEY_WINDOW_CLOSED",
+        });
+      }
+    }
+
+    const expectedBuf = Buffer.from(row.key_code ?? "000000");
+    const gotBuf = Buffer.from(enteredCode);
+    const match = expectedBuf.length === gotBuf.length && crypto.timingSafeEqual(expectedBuf, gotBuf);
+
+    if (!match) {
+      const attempts = row.key_failed_attempts + 1;
+      const locked = attempts >= MAX_WRONG_KEY_ATTEMPTS;
+      await client.query(
+        `UPDATE bookings SET key_failed_attempts = $2, key_locked = $3, updated_at = now() WHERE id = $1`,
+        [bookingId, attempts, locked]
+      );
+      await writeAudit(
+        actor.fullName,
+        actor.role,
+        actor.id,
+        locked ? "key.code_locked" : "key.code_mismatch",
+        locked
+          ? `Wrong code attempt ${attempts}/${MAX_WRONG_KEY_ATTEMPTS} for ${row.room_name} — key code locked.`
+          : `Wrong code attempt ${attempts}/${MAX_WRONG_KEY_ATTEMPTS} for ${row.room_name}.`,
+        { resourceId: row.resource_id, bookingId, client }
+      );
+      // Commit failure counter! (Throw only via returning? No, we return an error payload AFTER commit below!)
+      return {
+        locked,
+        attempts,
+        remaining: Math.max(0, MAX_WRONG_KEY_ATTEMPTS - attempts),
+      } as const;
+    }
+
+    await executeTransitionInTx(client, {
+      bookingId,
+      to: "key_out",
+      actor: actor.role,
+      actorUser: actor,
+      extraSetSql: `key_issued_at = now(), key_issued_by = $4, key_failed_attempts = 0`,
+      extraParams: [actor.id],
+      auditAction: "key.given",
+      auditDetail: `Key given for ${row.room_name} ("${row.purpose}") after code verification.`,
+    });
+
+    const updated = await getBookingById(bookingId, client);
+    if (!updated) throw new Error("Failed to reload booking.");
+    return updated;
+  }).then((result) => {
+    // Re-throw wrong code as HTTP 409 AFTER transaction committed the incremented attempt counter!
+    if ("locked" in result && !("roomName" in result)) {
+      throw new SlotLockError(409, {
+        error: result.locked
+          ? `Code locked after ${MAX_WRONG_KEY_ATTEMPTS} wrong tries. Ask Admin to reissue.`
+          : `Wrong code. ${result.remaining} attempt${result.remaining === 1 ? "" : "s"} left.`,
+        code: result.locked ? "KEY_CODE_LOCKED" : "KEY_CODE_INVALID",
+        failedAttempts: result.attempts,
+        remainingAttempts: result.remaining,
+      });
+    }
+    return result as BookingView;
+  });
+}
+
+export async function returnKey(
+  actor: SessionUser,
+  bookingId: string,
+  condition: RoomCondition,
+  note?: string
+): Promise<{ booking: BookingView; strikeIssued: boolean }> {
+  if (actor.role !== "security" && actor.role !== "admin") {
+    throw new SlotLockError(403, { error: "Only Security Desk or Admin can record key returns." });
+  }
+
+  return withTransaction(async (client) => {
+    const move = await executeTransitionInTx(client, {
+      bookingId,
+      to: "returned",
+      actor: actor.role,
+      actorUser: actor,
+      reason: note || condition,
+      extraSetSql: `key_returned_at = now(), key_returned_by = $4, room_condition = $5, condition_note = $6`,
+      extraParams: [actor.id, condition, note?.trim() || null],
+      auditAction: "key.returned",
+      auditDetail: `Key returned — condition: ${condition.replace("_", " ")}${note?.trim() ? ` (${note.trim()})` : ""}.`,
+    });
+
+    let strikeIssued = false;
+    if (condition === "not_cleaned" || condition === "damaged") {
+      strikeIssued = true;
+      const condLabel = condition === "not_cleaned" ? "Room left not cleaned" : "Room reported damaged";
+      await client.query(
+        `INSERT INTO strikes (user_id, booking_id, reason) VALUES ($1, $2, $3)`,
+        [move.userId, bookingId, `${condLabel}${note?.trim() ? `: ${note.trim()}` : ""}`]
+      );
+      await writeAudit(
+        actor.fullName,
+        actor.role,
+        actor.id,
+        "strike.issued",
+        `Strike issued on return: ${condLabel}${note?.trim() ? ` (${note.trim()})` : ""}.`,
+        { resourceId: move.roomId, bookingId, client }
+      );
+    }
+
+    const booking = await getBookingById(bookingId, client);
+    if (!booking) throw new Error("Failed to reload booking.");
+    return { booking, strikeIssued };
+  });
+}
+
+export async function reissueKeyCode(actor: SessionUser, bookingId: string): Promise<BookingView> {
+  if (actor.role !== "admin") {
+    throw new SlotLockError(403, { error: "Only Admin can reissue a locked key code." });
+  }
+
+  return withTransaction(async (client) => {
+    const cur = await client.query<{ status: BookingStatus; starts_at: string; resource_id: string }>(
+      `SELECT b.status, b.starts_at, a.resource_id
+       FROM bookings b JOIN booking_allocations a ON a.booking_id = b.id
+       WHERE b.id = $1 FOR UPDATE OF b`,
+      [bookingId]
+    );
+    if (!cur.rows[0]) throw new SlotLockError(404, { error: "Booking not found." });
+    if (cur.rows[0].status !== "confirmed") {
+      throw new SlotLockError(409, { error: "Can only reissue a key code for an approved booking." });
+    }
+
+    const newCode = generateKeyCode();
+    await client.query(
+      `UPDATE bookings
+       SET key_code = $2, key_failed_attempts = 0, key_locked = false, updated_at = now()
+       WHERE id = $1`,
+      [bookingId, newCode]
+    );
+    await writeAudit(actor.fullName, actor.role, actor.id, "key.reissued", "Admin reissued 6-digit key code and cleared lockout.", {
+      resourceId: cur.rows[0].resource_id,
+      bookingId,
+      client,
+    });
+
+    const updated = await getBookingById(bookingId, client);
+    if (!updated) throw new Error("Failed to reload booking.");
+    return updated;
+  });
+}
+
+export async function clearStrike(actor: SessionUser, strikeId: string, reason: string): Promise<StrikeRecord> {
+  if (actor.role !== "admin") {
+    throw new SlotLockError(403, { error: "Only Admin can clear strikes." });
+  }
+
+  return withTransaction(async (client) => {
+    const res = await client.query<{ id: string; user_id: string; booking_id: string | null; reason: string }>(
+      `UPDATE strikes
+       SET cleared_at = now(), cleared_by = $2, clear_reason = $3
+       WHERE id = $1 AND cleared_at IS NULL
+       RETURNING id, user_id, booking_id, reason`,
+      [strikeId, actor.id, reason.trim()]
+    );
+    if (!res.rows[0]) {
+      throw new SlotLockError(404, { error: "Active strike not found (may already be cleared)." });
+    }
+
+    await writeAudit(
+      actor.fullName,
+      actor.role,
+      actor.id,
+      "strike.cleared",
+      `Cleared strike "${res.rows[0].reason}" — reason: ${reason.trim()}`,
+      { bookingId: res.rows[0].booking_id, client }
     );
 
-    const full = await getBookingById(bookingId, client);
-    if (!full) throw new Error("Failed to reload booking after transition.");
-    return full;
+    const joined = await client.query<{
+      id: string;
+      user_id: string;
+      user_name: string;
+      roll_no: string | null;
+      booking_id: string | null;
+      reason: string;
+      created_at: string;
+      cleared_at: string | null;
+      cleared_by_name: string | null;
+      clear_reason: string | null;
+    }>(
+      `SELECT s.id, s.user_id, u.full_name AS user_name, u.roll_no, s.booking_id, s.reason,
+              s.created_at, s.cleared_at, cb.full_name AS cleared_by_name, s.clear_reason
+       FROM strikes s JOIN users u ON u.id = s.user_id LEFT JOIN users cb ON cb.id = s.cleared_by
+       WHERE s.id = $1`,
+      [strikeId]
+    );
+    const s = joined.rows[0];
+    return {
+      id: s.id,
+      userId: s.user_id,
+      userName: s.user_name,
+      rollNo: s.roll_no,
+      bookingId: s.booking_id,
+      reason: s.reason,
+      createdAt: new Date(s.created_at).toISOString(),
+      clearedAt: s.cleared_at ? new Date(s.cleared_at).toISOString() : null,
+      clearedByName: s.cleared_by_name,
+      clearReason: s.clear_reason,
+      isActiveWindow: false,
+    };
   });
 }
 
 export async function createMaintenanceBlock(
   actor: SessionUser,
-  input: {
-    resourceId: string;
-    startsAt: string;
-    endsAt: string;
-    reason: string;
-    displaceExisting: boolean;
-  }
-): Promise<{
-  booking: BookingView;
-  displacedBookings: Array<{ id: string; purpose: string; userName: string; startsAt: string; endsAt: string }>;
-}> {
+  input: { roomId: string; startsAt: string; endsAt: string; reason: string; displaceExisting: boolean }
+): Promise<{ booking: BookingView; displacedBookings: Array<{ id: string; purpose: string; userName: string; startsAt: string; endsAt: string }> }> {
   if (actor.role !== "admin") {
-    throw new SlotLockError(403, { error: "Admin role is required to create maintenance overrides." });
+    throw new SlotLockError(403, { error: "Admin role is required to block a room." });
   }
 
-  const resource = await getResourceById(input.resourceId);
-  if (!resource) {
-    throw new SlotLockError(404, { error: "Resource not found." });
-  }
+  return withTransaction(async (client) => {
+    await client.query(`SELECT pg_advisory_xact_lock(hashtext($1::text))`, [input.roomId]);
+    await runLazyExpiryInTx(client);
 
-  try {
-    return await withTransaction(async (client) => {
-      // Find any active bookings overlapping the proposed maintenance window
-      const overlapRes = await client.query<{
-        id: string;
-        purpose: string;
-        status: BookingStatus;
-        user_name: string;
-        starts_at: string;
-        ends_at: string;
-      }>(
-        `SELECT DISTINCT b.id, b.purpose, b.status, u.full_name AS user_name, b.starts_at, b.ends_at
-         FROM booking_allocations a
-         JOIN bookings b ON b.id = a.booking_id
-         JOIN users u ON u.id = b.user_id
-         WHERE a.resource_id = $1
-           AND a.status IN ('held', 'confirmed', 'checked_in', 'maintenance')
-           AND a.period && tstzrange($2::timestamptz, $3::timestamptz, '[)')
-         ORDER BY b.starts_at ASC`,
-        [input.resourceId, input.startsAt, input.endsAt]
-      );
+    const overlapRes = await client.query<{
+      id: string;
+      purpose: string;
+      status: BookingStatus;
+      user_name: string;
+      starts_at: string;
+      ends_at: string;
+    }>(
+      `SELECT b.id, b.purpose, b.status, u.full_name AS user_name, b.starts_at, b.ends_at
+       FROM booking_allocations a
+       JOIN bookings b ON b.id = a.booking_id
+       JOIN users u ON u.id = b.user_id
+       WHERE a.resource_id = $1
+         AND a.status IN ('held', 'confirmed', 'key_out', 'maintenance')
+         AND a.period && tstzrange($2::timestamptz, $3::timestamptz, '[)')
+       ORDER BY b.starts_at ASC`,
+      [input.roomId, input.startsAt, input.endsAt]
+    );
 
-      const displacedBookings = overlapRes.rows.map((r) => ({
-        id: r.id,
-        purpose: r.purpose,
-        userName: r.user_name,
-        startsAt: new Date(r.starts_at).toISOString(),
-        endsAt: new Date(r.ends_at).toISOString(),
-      }));
+    const displacedBookings = overlapRes.rows.map((r) => ({
+      id: r.id,
+      purpose: r.purpose,
+      userName: r.user_name,
+      startsAt: new Date(r.starts_at).toISOString(),
+      endsAt: new Date(r.ends_at).toISOString(),
+    }));
 
-      if (overlapRes.rows.length > 0 && !input.displaceExisting) {
+    if (overlapRes.rows.length > 0 && !input.displaceExisting) {
+      throw new SlotLockError(409, {
+        error: `${overlapRes.rows.length} booking(s) overlap this block. Confirm displacement to move them.`,
+        code: "MAINTENANCE_CONFLICT",
+        displacedBookings,
+      });
+    }
+
+    for (const row of overlapRes.rows) {
+      if (row.status === "confirmed") {
+        await executeTransitionInTx(client, {
+          bookingId: row.id,
+          to: "displaced",
+          actor: "admin",
+          actorUser: actor,
+          reason: input.reason,
+          extraSetSql: `decision_reason = $4`,
+          extraParams: [`Displaced by maintenance: ${input.reason}`],
+          auditAction: "admin.displaced",
+        });
+      } else if (row.status === "held") {
+        await executeTransitionInTx(client, {
+          bookingId: row.id,
+          to: "cancelled",
+          actor: "admin",
+          actorUser: actor,
+          reason: input.reason,
+          extraSetSql: `decision_reason = $4, hold_expires_at = NULL`,
+          extraParams: [`Cancelled for maintenance: ${input.reason}`],
+          auditAction: "admin.displaced_hold",
+        });
+      } else {
         throw new SlotLockError(409, {
-          error: `${overlapRes.rows.length} existing booking(s) overlap this maintenance window. Enable "Displace conflicting bookings" to override and flag them for re-homing.`,
+          error: `Cannot block room while "${row.purpose}" has status "${row.status}".`,
           code: "MAINTENANCE_CONFLICT",
           displacedBookings,
         });
       }
-
-      if (overlapRes.rows.length > 0 && input.displaceExisting) {
-        const ids = overlapRes.rows.map((r) => r.id);
-        await client.query(
-          `UPDATE bookings
-           SET status = 'cancelled',
-               cancelled_reason = $2,
-               updated_at = now()
-           WHERE id = ANY($1::uuid[])`,
-          [ids, `Displaced by maintenance override: ${input.reason}`]
-        );
-        await client.query(
-          `UPDATE booking_allocations SET status = 'cancelled' WHERE booking_id = ANY($1::uuid[])`,
-          [ids]
-        );
-      }
-
-      const maintRes = await client.query<{ id: string }>(
-        `INSERT INTO bookings (user_id, starts_at, ends_at, status, purpose, team_tag)
-         VALUES ($1, $2::timestamptz, $3::timestamptz, 'maintenance', $4, 'Admin Override')
-         RETURNING id`,
-        [actor.id, input.startsAt, input.endsAt, input.reason]
-      );
-      const maintId = maintRes.rows[0].id;
-
-      await client.query(
-        `INSERT INTO booking_allocations (booking_id, resource_id, starts_at, ends_at, buffer_minutes, status)
-         VALUES ($1, $2, $3::timestamptz, $4::timestamptz, 0, 'maintenance')`,
-        [maintId, input.resourceId, input.startsAt, input.endsAt]
-      );
-
-      await writeAudit(
-        actor,
-        "admin.maintenance_override",
-        `Blocked ${resource.name} (${formatIstRange(input.startsAt, input.endsAt)}) for maintenance: "${input.reason}". Displaced ${displacedBookings.length} booking(s).`,
-        {
-          resourceId: resource.id,
-          bookingId: maintId,
-          metadata: { displacedIds: displacedBookings.map((d) => d.id) },
-          client,
-        }
-      );
-
-      const booking = await getBookingById(maintId, client);
-      if (!booking) throw new Error("Failed to load maintenance block.");
-      return { booking, displacedBookings };
-    });
-  } catch (err) {
-    if (err instanceof SlotLockError) throw err;
-    if (isPgExclusionViolation(err)) {
-      throw new SlotLockError(409, {
-        error: "Maintenance block collided with a concurrent booking write (23P01). Retry with override enabled.",
-        code: "OVERLAP_CONFLICT",
-        sqlstate: "23P01",
-      });
     }
-    throw err;
-  }
+
+    const maintRes = await client.query<{ id: string }>(
+      `INSERT INTO bookings (user_id, department, starts_at, ends_at, status, purpose)
+       VALUES ($1, 'Academic Office', $2::timestamptz, $3::timestamptz, 'maintenance', $4)
+       RETURNING id`,
+      [actor.id, input.startsAt, input.endsAt, input.reason]
+    );
+    const maintId = maintRes.rows[0].id;
+    await client.query(
+      `INSERT INTO booking_allocations (booking_id, resource_id, starts_at, ends_at, buffer_minutes, status)
+       VALUES ($1, $2, $3::timestamptz, $4::timestamptz, 0, 'maintenance')`,
+      [maintId, input.roomId, input.startsAt, input.endsAt]
+    );
+    await writeAudit(actor.fullName, actor.role, actor.id, "admin.maintenance_block", `Blocked room (${formatIstRange12(input.startsAt, input.endsAt)}): ${input.reason}.`, {
+      resourceId: input.roomId,
+      bookingId: maintId,
+      metadata: { displacedCount: displacedBookings.length },
+      client,
+    });
+
+    const booking = await getBookingById(maintId, client);
+    if (!booking) throw new Error("Failed to load maintenance block.");
+    return { booking, displacedBookings };
+  });
 }
 
-export async function listAuditLogs(limit = 30): Promise<AuditLogEntry[]> {
+export async function listAuditLogs(limit = 40): Promise<AuditLogEntry[]> {
   const res = await query<{
     id: string;
     actor_name: string;
     actor_role: string;
     action: string;
     resource_id: string | null;
-    resource_name: string | null;
+    room_name: string | null;
     booking_id: string | null;
     sqlstate: string | null;
     detail: string;
@@ -907,12 +1535,10 @@ export async function listAuditLogs(limit = 30): Promise<AuditLogEntry[]> {
     created_at: string;
   }>(
     `SELECT l.id, l.actor_name, l.actor_role, l.action, l.resource_id,
-            r.name AS resource_name, l.booking_id, l.sqlstate, l.detail,
+            r.name AS room_name, l.booking_id, l.sqlstate, l.detail,
             l.metadata, l.created_at
-     FROM audit_logs l
-     LEFT JOIN resources r ON r.id = l.resource_id
-     ORDER BY l.created_at DESC
-     LIMIT $1`,
+     FROM audit_logs l LEFT JOIN resources r ON r.id = l.resource_id
+     ORDER BY l.created_at DESC LIMIT $1`,
     [limit]
   );
 
@@ -922,7 +1548,7 @@ export async function listAuditLogs(limit = 30): Promise<AuditLogEntry[]> {
     actorRole: r.actor_role,
     action: r.action,
     resourceId: r.resource_id,
-    resourceName: r.resource_name,
+    roomName: r.room_name,
     bookingId: r.booking_id,
     sqlstate: r.sqlstate,
     detail: r.detail,
@@ -931,102 +1557,299 @@ export async function listAuditLogs(limit = 30): Promise<AuditLogEntry[]> {
   }));
 }
 
-export async function resetDemoData(actor: SessionUser): Promise<{
-  resources: number;
-  users: number;
-  bookings: number;
-  resetAt: string;
-}> {
+/** Seed a synthetic edge-case row for /lab demos (expired hold or missed key pickup window). */
+export async function seedLabScenario(
+  actor: SessionUser,
+  scenario: "expired_hold" | "no_show_ready" | "key_custody_ready"
+): Promise<BookingView> {
+  return withTransaction(async (client) => {
+    const lh6 = await client.query<{ id: string }>(`SELECT id FROM resources WHERE slug = 'lh-6'`);
+    const roomId = lh6.rows[0].id;
+    const studentId = "11111111-1111-4111-8111-111111111101";
+    const facultyId = "11111111-1111-4111-8111-111111111102";
+
+    // Pick a future offset slot unlikely to clash
+    const dayShift = 10 + Math.floor(Math.random() * 40);
+    const futureDate = todayIstDate(new Date(Date.now() + dayShift * 86_400_000));
+
+    let startsAt: string;
+    let endsAt: string;
+    let status: BookingStatus;
+    let holdExpiresAt: string | null = null;
+    let keyCode: string | null = null;
+    let keyValidFrom: string | null = null;
+    let keyValidUntil: string | null = null;
+    let purpose: string;
+
+    if (scenario === "expired_hold") {
+      startsAt = istToIso(futureDate, "18:00");
+      endsAt = istToIso(futureDate, "19:00");
+      status = "held";
+      holdExpiresAt = new Date(Date.now() - 5 * 60_000).toISOString();
+      purpose = "Lab test: overdue faculty approval";
+    } else if (scenario === "no_show_ready") {
+      startsAt = new Date(Date.now() - 35 * 60_000).toISOString();
+      endsAt = new Date(Date.now() + 25 * 60_000).toISOString();
+      status = "confirmed";
+      keyCode = generateKeyCode();
+      keyValidFrom = new Date(Date.now() - 50 * 60_000).toISOString();
+      keyValidUntil = new Date(Date.now() - 15 * 60_000).toISOString();
+      purpose = "Lab test: missed key pickup (no-show)";
+    } else {
+      startsAt = istToIso(futureDate, "11:00");
+      endsAt = istToIso(futureDate, "12:00");
+      status = "confirmed";
+      keyCode = generateKeyCode();
+      keyValidFrom = new Date(Date.now() - 15 * 60_000).toISOString();
+      keyValidUntil = new Date(Date.now() + 20 * 60_000).toISOString();
+      purpose = "Lab test: key custody handover";
+    }
+
+    // Use a separate future room check for no_show_ready so repeated clicks never collide on LH-6
+    const targetRoomId =
+      scenario === "no_show_ready"
+        ? (
+            await client.query<{ id: string }>(
+              `SELECT id FROM resources r WHERE NOT EXISTS (
+                 SELECT 1 FROM booking_allocations a WHERE a.resource_id = r.id
+                   AND a.status IN ('held','confirmed','key_out','maintenance')
+                   AND a.period && tstzrange($1::timestamptz, $2::timestamptz, '[)')
+               ) ORDER BY r.name DESC LIMIT 1`,
+              [startsAt, endsAt]
+            )
+          ).rows[0]?.id ?? roomId
+        : roomId;
+
+    const bRes = await client.query<{ id: string }>(
+      `INSERT INTO bookings (
+         user_id, faculty_id, roll_no, department, starts_at, ends_at,
+         status, hold_expires_at, purpose, key_code, key_valid_from, key_valid_until
+       ) VALUES ($1,$2,'CS23BTECH1101','Computer Science',$3::timestamptz,$4::timestamptz,$5,$6::timestamptz,$7,$8,$9::timestamptz,$10::timestamptz)
+       RETURNING id`,
+      [studentId, facultyId, startsAt, endsAt, status, holdExpiresAt, purpose, keyCode, keyValidFrom, keyValidUntil]
+    );
+    const id = bRes.rows[0].id;
+    await client.query(
+      `INSERT INTO booking_allocations (booking_id, resource_id, starts_at, ends_at, buffer_minutes, status)
+       VALUES ($1,$2,$3::timestamptz,$4::timestamptz,0,$5)`,
+      [id, targetRoomId, startsAt, endsAt, status]
+    );
+    await writeAudit(actor.fullName, actor.role, actor.id, `lab.seeded_${scenario}`, `Seeded lab scenario: ${purpose}`, {
+      resourceId: targetRoomId,
+      bookingId: id,
+      client,
+    });
+    const booking = await getBookingById(id, client);
+    if (!booking) throw new Error("Failed to load lab scenario.");
+    return booking;
+  });
+}
+
+export async function resetDemoData(actor: SessionUser): Promise<{ rooms: number; users: number; bookings: number; strikes: number; resetAt: string }> {
   const counts = await withTransaction(async (client) => {
-    // Serialize reset cleanly
-    await client.query("SELECT pg_advisory_xact_lock(hashtext('slotlock:reset-demo'))");
+    await client.query(`SELECT pg_advisory_xact_lock(hashtext('slotlock:reset-rooms'))`);
+    await client.query(`DELETE FROM audit_logs`);
+    await client.query(`DELETE FROM strikes`);
+    await client.query(`DELETE FROM bookings`);
 
-    await client.query("DELETE FROM audit_logs");
-    await client.query("DELETE FROM bookings");
-
-    // Ensure synthetic @example.org users exist
-    await client.query(`
-      INSERT INTO users (id, email, full_name, role, department) VALUES
-        ('11111111-1111-4111-8111-111111111101', 'student@example.org', 'Aarav Kulkarni',       'student',  'Computer Science'),
-        ('11111111-1111-4111-8111-111111111102', 'clubrep@example.org', 'Diya Nair (Club Rep)', 'club_rep', 'Sports & Cultural Council'),
-        ('11111111-1111-4111-8111-111111111103', 'admin@example.org',   'Sports Complex Admin', 'admin',    'SNCC Operations')
-      ON CONFLICT (id) DO UPDATE SET
-        email = EXCLUDED.email,
-        full_name = EXCLUDED.full_name,
-        role = EXCLUDED.role,
-        department = EXCLUDED.department
-    `);
-
-    // Re-seed relative-to-today IST sample bookings so the grid is never empty
     await client.query(`
       DO $$
       DECLARE
-        today_ist DATE := (now() AT TIME ZONE 'Asia/Kolkata')::date;
+        today_ist    DATE := (now() AT TIME ZONE 'Asia/Kolkata')::date;
+        tomorrow_ist DATE := today_ist + 1;
+        day2_ist     DATE := today_ist + 2;
+        handover_s   TIMESTAMPTZ := date_trunc('minute', now() + interval '5 minutes');
+        handover_e   TIMESTAMPTZ := date_trunc('minute', now() + interval '65 minutes');
       BEGIN
-        INSERT INTO bookings (id, user_id, starts_at, ends_at, status, purpose, team_tag, idempotency_key)
-        VALUES
-          ('33333333-3333-4333-8333-333333333301', '11111111-1111-4111-8111-111111111101',
-           ((today_ist + time '18:00') AT TIME ZONE 'Asia/Kolkata'),
-           ((today_ist + time '19:00') AT TIME ZONE 'Asia/Kolkata'),
-           'confirmed', 'Inter-Hostel Doubles Warmup', 'Kapila Block', 'seed-squash1-1800'),
-          ('33333333-3333-4333-8333-333333333302', '11111111-1111-4111-8111-111111111102',
-           ((today_ist + time '19:00') AT TIME ZONE 'Asia/Kolkata'),
-           ((today_ist + time '20:00') AT TIME ZONE 'Asia/Kolkata'),
-           'checked_in', 'Squash Club Ladder Match', 'IITH Squash Club', 'seed-squash1-1900'),
-          ('33333333-3333-4333-8333-333333333304', '11111111-1111-4111-8111-111111111102',
-           ((today_ist + time '14:00') AT TIME ZONE 'Asia/Kolkata'),
-           ((today_ist + time '15:00') AT TIME ZONE 'Asia/Kolkata'),
-           'confirmed', 'Elan & nVision Tech Briefing (+ Projector)', 'Lambda Club', 'seed-seminar-buffer'),
-          ('33333333-3333-4333-8333-333333333305', '11111111-1111-4111-8111-111111111103',
-           ((today_ist + time '06:00') AT TIME ZONE 'Asia/Kolkata'),
-           ((today_ist + time '22:00') AT TIME ZONE 'Asia/Kolkata'),
-           'maintenance', 'Court Flooring Resurfacing (Scheduled Outage)', 'Estate Maintenance', 'seed-badminton-maint'),
-          ('33333333-3333-4333-8333-333333333306', '11111111-1111-4111-8111-111111111101',
-           ((today_ist + time '10:00') AT TIME ZONE 'Asia/Kolkata'),
-           ((today_ist + time '12:00') AT TIME ZONE 'Asia/Kolkata'),
-           'confirmed', 'Rover Chassis Prototype Bracket', 'Robotics Club', 'seed-lab-print');
-
-        INSERT INTO bookings (id, user_id, starts_at, ends_at, status, hold_expires_at, purpose, team_tag, idempotency_key)
-        VALUES
-          ('33333333-3333-4333-8333-333333333303', '11111111-1111-4111-8111-111111111101',
-           ((today_ist + time '17:00') AT TIME ZONE 'Asia/Kolkata'),
-           ((today_ist + time '18:00') AT TIME ZONE 'Asia/Kolkata'),
-           'held', now() - interval '6 minutes',
-           'Tentative Practice (Hold Expired — Ready to Sweep)', 'Demo Hold', 'seed-expired-hold');
-
+        INSERT INTO bookings (
+          id, user_id, faculty_id, roll_no, department, starts_at, ends_at,
+          av_needed, cost_estimate_inr, cost_breakdown, status, purpose,
+          decision_reason, decided_at, decided_by,
+          key_code, key_valid_from, key_valid_until, key_issued_at, key_issued_by,
+          key_returned_at, key_returned_by, room_condition, idempotency_key
+        ) VALUES (
+          '33333333-3333-4333-8333-333333333301',
+          '11111111-1111-4111-8111-111111111101',
+          '11111111-1111-4111-8111-111111111102',
+          'CS23BTECH1101', 'Computer Science',
+          ((today_ist + time '10:00') AT TIME ZONE 'Asia/Kolkata'),
+          ((today_ist + time '12:00') AT TIME ZONE 'Asia/Kolkata'),
+          true, 0, '{"note":"Daytime working hours"}'::jsonb,
+          'returned', 'Algorithms study group session',
+          'Approved for academic review', now() - interval '12 hours', '11111111-1111-4111-8111-111111111102',
+          '248190',
+          ((today_ist + time '09:45') AT TIME ZONE 'Asia/Kolkata'),
+          ((today_ist + time '10:20') AT TIME ZONE 'Asia/Kolkata'),
+          ((today_ist + time '09:55') AT TIME ZONE 'Asia/Kolkata'), '11111111-1111-4111-8111-111111111104',
+          ((today_ist + time '11:58') AT TIME ZONE 'Asia/Kolkata'), '11111111-1111-4111-8111-111111111104',
+          'fine', 'seed-lh1-returned'
+        );
         INSERT INTO booking_allocations (id, booking_id, resource_id, starts_at, ends_at, buffer_minutes, status)
-        VALUES
-          ('44444444-4444-4444-8444-444444444401', '33333333-3333-4333-8333-333333333301', '22222222-2222-4222-8222-222222222201',
-           ((today_ist + time '18:00') AT TIME ZONE 'Asia/Kolkata'), ((today_ist + time '19:00') AT TIME ZONE 'Asia/Kolkata'), 0, 'confirmed'),
-          ('44444444-4444-4444-8444-444444444402', '33333333-3333-4333-8333-333333333302', '22222222-2222-4222-8222-222222222201',
-           ((today_ist + time '19:00') AT TIME ZONE 'Asia/Kolkata'), ((today_ist + time '20:00') AT TIME ZONE 'Asia/Kolkata'), 0, 'checked_in'),
-          ('44444444-4444-4444-8444-444444444403', '33333333-3333-4333-8333-333333333303', '22222222-2222-4222-8222-222222222202',
-           ((today_ist + time '17:00') AT TIME ZONE 'Asia/Kolkata'), ((today_ist + time '18:00') AT TIME ZONE 'Asia/Kolkata'), 0, 'held'),
-          ('44444444-4444-4444-8444-444444444404', '33333333-3333-4333-8333-333333333304', '22222222-2222-4222-8222-222222222205',
-           ((today_ist + time '14:00') AT TIME ZONE 'Asia/Kolkata'), ((today_ist + time '15:00') AT TIME ZONE 'Asia/Kolkata'), 15, 'confirmed'),
-          ('44444444-4444-4444-8444-444444444405', '33333333-3333-4333-8333-333333333304', '22222222-2222-4222-8222-222222222209',
-           ((today_ist + time '14:00') AT TIME ZONE 'Asia/Kolkata'), ((today_ist + time '15:00') AT TIME ZONE 'Asia/Kolkata'), 10, 'confirmed'),
-          ('44444444-4444-4444-8444-444444444406', '33333333-3333-4333-8333-333333333305', '22222222-2222-4222-8222-222222222204',
-           ((today_ist + time '06:00') AT TIME ZONE 'Asia/Kolkata'), ((today_ist + time '22:00') AT TIME ZONE 'Asia/Kolkata'), 0, 'maintenance'),
-          ('44444444-4444-4444-8444-444444444407', '33333333-3333-4333-8333-333333333306', '22222222-2222-4222-8222-222222222207',
-           ((today_ist + time '10:00') AT TIME ZONE 'Asia/Kolkata'), ((today_ist + time '12:00') AT TIME ZONE 'Asia/Kolkata'), 15, 'confirmed');
+        VALUES ('44444444-4444-4444-8444-444444444401', '33333333-3333-4333-8333-333333333301', '22222222-2222-4222-8222-222222222201',
+          ((today_ist + time '10:00') AT TIME ZONE 'Asia/Kolkata'), ((today_ist + time '12:00') AT TIME ZONE 'Asia/Kolkata'), 0, 'returned');
+
+        INSERT INTO bookings (
+          id, user_id, faculty_id, roll_no, department, starts_at, ends_at,
+          av_needed, cost_estimate_inr, cost_breakdown, status, purpose,
+          decision_reason, decided_at, decided_by,
+          key_code, key_valid_from, key_valid_until, key_issued_at, key_issued_by, idempotency_key
+        ) VALUES (
+          '33333333-3333-4333-8333-333333333302',
+          '11111111-1111-4111-8111-111111111101',
+          '11111111-1111-4111-8111-111111111102',
+          'CS23BTECH1101', 'Computer Science',
+          date_trunc('minute', now() - interval '100 minutes'),
+          date_trunc('minute', now() - interval '40 minutes'),
+          false, 0, '{"note":"Demo overdue handover"}'::jsonb,
+          'key_out', 'Robotics club wiring workshop',
+          'Approved', now() - interval '8 hours', '11111111-1111-4111-8111-111111111102',
+          '519304',
+          date_trunc('minute', now() - interval '115 minutes'),
+          date_trunc('minute', now() - interval '80 minutes'),
+          date_trunc('minute', now() - interval '105 minutes'), '11111111-1111-4111-8111-111111111104',
+          'seed-lh1-overdue'
+        );
+        INSERT INTO booking_allocations (id, booking_id, resource_id, starts_at, ends_at, buffer_minutes, status)
+        VALUES ('44444444-4444-4444-8444-444444444402', '33333333-3333-4333-8333-333333333302', '22222222-2222-4222-8222-222222222201',
+          date_trunc('minute', now() - interval '100 minutes'), date_trunc('minute', now() - interval '40 minutes'), 0, 'key_out');
+
+        INSERT INTO bookings (
+          id, user_id, faculty_id, roll_no, department, starts_at, ends_at,
+          av_needed, cost_estimate_inr, cost_breakdown, status, purpose,
+          decision_reason, decided_at, decided_by,
+          key_code, key_valid_from, key_valid_until, idempotency_key
+        ) VALUES (
+          '33333333-3333-4333-8333-333333333303',
+          '11111111-1111-4111-8111-111111111101',
+          '11111111-1111-4111-8111-111111111102',
+          'CS23BTECH1101', 'Computer Science',
+          handover_s, handover_e,
+          true, 534, '{"note":"1 hr after 5 pm + AV estimate"}'::jsonb,
+          'confirmed', 'Lambda hackathon team sync',
+          'Approved for club project meeting', now() - interval '3 hours', '11111111-1111-4111-8111-111111111102',
+          '482715', handover_s - interval '15 minutes', handover_s + interval '20 minutes',
+          'seed-lh5-ready-code'
+        );
+        INSERT INTO booking_allocations (id, booking_id, resource_id, starts_at, ends_at, buffer_minutes, status)
+        VALUES ('44444444-4444-4444-8444-444444444403', '33333333-3333-4333-8333-333333333303', '22222222-2222-4222-8222-222222222205',
+          handover_s, handover_e, 0, 'confirmed');
+
+        INSERT INTO bookings (
+          id, user_id, faculty_id, roll_no, department, starts_at, ends_at,
+          av_needed, cost_estimate_inr, cost_breakdown, status, purpose,
+          decision_reason, decided_at, decided_by,
+          key_code, key_valid_from, key_valid_until, idempotency_key
+        ) VALUES (
+          '33333333-3333-4333-8333-333333333304',
+          '11111111-1111-4111-8111-111111111101',
+          '11111111-1111-4111-8111-111111111102',
+          'CS23BTECH1101', 'Computer Science',
+          ((tomorrow_ist + time '18:00') AT TIME ZONE 'Asia/Kolkata'),
+          ((tomorrow_ist + time '20:00') AT TIME ZONE 'Asia/Kolkata'),
+          true, 1068, '{"note":"2 hrs after 5 pm + AV"}'::jsonb,
+          'confirmed', 'Systems reading group',
+          'Recommended by faculty', now() - interval '2 hours', '11111111-1111-4111-8111-111111111102',
+          '731504',
+          ((tomorrow_ist + time '17:45') AT TIME ZONE 'Asia/Kolkata'),
+          ((tomorrow_ist + time '18:20') AT TIME ZONE 'Asia/Kolkata'),
+          'seed-lh1-tomorrow'
+        );
+        INSERT INTO booking_allocations (id, booking_id, resource_id, starts_at, ends_at, buffer_minutes, status)
+        VALUES ('44444444-4444-4444-8444-444444444404', '33333333-3333-4333-8333-333333333304', '22222222-2222-4222-8222-222222222201',
+          ((tomorrow_ist + time '18:00') AT TIME ZONE 'Asia/Kolkata'), ((tomorrow_ist + time '20:00') AT TIME ZONE 'Asia/Kolkata'), 0, 'confirmed');
+
+        INSERT INTO bookings (
+          id, user_id, faculty_id, roll_no, department, starts_at, ends_at,
+          av_needed, cost_estimate_inr, cost_breakdown, status, hold_expires_at,
+          purpose, idempotency_key
+        ) VALUES (
+          '33333333-3333-4333-8333-333333333305',
+          '11111111-1111-4111-8111-111111111101',
+          '11111111-1111-4111-8111-111111111102',
+          'CS23BTECH1101', 'Computer Science',
+          ((tomorrow_ist + time '16:00') AT TIME ZONE 'Asia/Kolkata'),
+          ((tomorrow_ist + time '18:00') AT TIME ZONE 'Asia/Kolkata'),
+          false, 217, '{"note":"1 hr after 5 pm, no AV"}'::jsonb,
+          'held', LEAST(now() + interval '24 hours', ((tomorrow_ist + time '14:00') AT TIME ZONE 'Asia/Kolkata')),
+          'Coding club mock interview prep', 'seed-lh2-pending-kavita'
+        );
+        INSERT INTO booking_allocations (id, booking_id, resource_id, starts_at, ends_at, buffer_minutes, status)
+        VALUES ('44444444-4444-4444-8444-444444444405', '33333333-3333-4333-8333-333333333305', '22222222-2222-4222-8222-222222222202',
+          ((tomorrow_ist + time '16:00') AT TIME ZONE 'Asia/Kolkata'), ((tomorrow_ist + time '18:00') AT TIME ZONE 'Asia/Kolkata'), 0, 'held');
+
+        INSERT INTO bookings (
+          id, user_id, faculty_id, roll_no, department, starts_at, ends_at,
+          av_needed, cost_estimate_inr, cost_breakdown, status, hold_expires_at,
+          purpose, idempotency_key
+        ) VALUES (
+          '33333333-3333-4333-8333-333333333306',
+          '11111111-1111-4111-8111-111111111103',
+          '11111111-1111-4111-8111-111111111105',
+          'EE23BTECH1108', 'Electrical Engineering',
+          ((day2_ist + time '18:00') AT TIME ZONE 'Asia/Kolkata'),
+          ((day2_ist + time '19:00') AT TIME ZONE 'Asia/Kolkata'),
+          true, 534, '{"note":"1 hr after 5 pm + AV"}'::jsonb,
+          'held', LEAST(now() + interval '24 hours', ((day2_ist + time '16:00') AT TIME ZONE 'Asia/Kolkata')),
+          'IEEE hardware talk rehearsal', 'seed-lh3-pending-rohan'
+        );
+        INSERT INTO booking_allocations (id, booking_id, resource_id, starts_at, ends_at, buffer_minutes, status)
+        VALUES ('44444444-4444-4444-8444-444444444406', '33333333-3333-4333-8333-333333333306', '22222222-2222-4222-8222-222222222203',
+          ((day2_ist + time '18:00') AT TIME ZONE 'Asia/Kolkata'), ((day2_ist + time '19:00') AT TIME ZONE 'Asia/Kolkata'), 0, 'held');
+
+        INSERT INTO bookings (
+          id, user_id, roll_no, department, starts_at, ends_at,
+          av_needed, cost_estimate_inr, status, purpose, idempotency_key
+        ) VALUES (
+          '33333333-3333-4333-8333-333333333307',
+          '11111111-1111-4111-8111-111111111103',
+          NULL, 'Academic Office',
+          ((today_ist + time '08:00') AT TIME ZONE 'Asia/Kolkata'),
+          ((today_ist + time '22:00') AT TIME ZONE 'Asia/Kolkata'),
+          false, 0, 'maintenance', 'Acoustic panel repair', 'seed-lh4-maintenance'
+        );
+        INSERT INTO booking_allocations (id, booking_id, resource_id, starts_at, ends_at, buffer_minutes, status)
+        VALUES ('44444444-4444-4444-8444-444444444407', '33333333-3333-4333-8333-333333333307', '22222222-2222-4222-8222-222222222204',
+          ((today_ist + time '08:00') AT TIME ZONE 'Asia/Kolkata'), ((today_ist + time '22:00') AT TIME ZONE 'Asia/Kolkata'), 0, 'maintenance');
+
+        INSERT INTO bookings (
+          id, user_id, faculty_id, roll_no, department, starts_at, ends_at,
+          av_needed, cost_estimate_inr, cost_breakdown, status, purpose,
+          decision_reason, decided_at, decided_by,
+          key_code, key_valid_from, key_valid_until, idempotency_key
+        ) VALUES (
+          '33333333-3333-4333-8333-333333333308',
+          '11111111-1111-4111-8111-111111111103',
+          '11111111-1111-4111-8111-111111111102',
+          NULL, 'Academic Office',
+          ((tomorrow_ist + time '17:00') AT TIME ZONE 'Asia/Kolkata'),
+          ((tomorrow_ist + time '19:00') AT TIME ZONE 'Asia/Kolkata'),
+          true, 1068, '{"note":"2 hrs after 5 pm + AV"}'::jsonb,
+          'confirmed', 'Open seminar: distributed systems',
+          'Approved', now() - interval '5 hours', '11111111-1111-4111-8111-111111111102',
+          '604218',
+          ((tomorrow_ist + time '16:45') AT TIME ZONE 'Asia/Kolkata'),
+          ((tomorrow_ist + time '17:20') AT TIME ZONE 'Asia/Kolkata'),
+          'seed-seminar-tomorrow'
+        );
+        INSERT INTO booking_allocations (id, booking_id, resource_id, starts_at, ends_at, buffer_minutes, status)
+        VALUES ('44444444-4444-4444-8444-444444444408', '33333333-3333-4333-8333-333333333308', '22222222-2222-4222-8222-222222222207',
+          ((tomorrow_ist + time '17:00') AT TIME ZONE 'Asia/Kolkata'), ((tomorrow_ist + time '19:00') AT TIME ZONE 'Asia/Kolkata'), 0, 'confirmed');
+
+        INSERT INTO strikes (id, user_id, booking_id, reason, created_at)
+        VALUES ('66666666-6666-4666-8666-666666666601', '11111111-1111-4111-8111-111111111101', NULL,
+                'Previous semester: room left uncleaned after club meeting', now() - interval '9 days');
       END $$;
     `);
 
-    await writeAudit(
-      actor,
-      "demo.reset",
-      "Reset demo bookings and audit trail back to relative-to-today sample fixtures.",
-      { client }
-    );
+    await writeAudit(actor.fullName, actor.role, actor.id, "demo.reset", "Reset demo register to relative-to-today sample bookings.", { client });
 
-    const res = await client.query<{ resources: number; users: number; bookings: number }>(
-      `SELECT (SELECT count(*)::int FROM resources) AS resources,
+    const r = await client.query<{ rooms: number; users: number; bookings: number; strikes: number }>(
+      `SELECT (SELECT count(*)::int FROM resources) AS rooms,
               (SELECT count(*)::int FROM users) AS users,
-              (SELECT count(*)::int FROM bookings) AS bookings`
+              (SELECT count(*)::int FROM bookings) AS bookings,
+              (SELECT count(*)::int FROM strikes) AS strikes`
     );
-    return res.rows[0];
+    return r.rows[0];
   });
-
   return { ...counts, resetAt: new Date().toISOString() };
 }

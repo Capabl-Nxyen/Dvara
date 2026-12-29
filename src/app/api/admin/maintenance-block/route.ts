@@ -6,15 +6,13 @@ import { maintenanceBlockSchema } from "@/lib/validation";
 export async function POST(req: Request) {
   try {
     const user = await getCurrentUser();
-    const body = await req.json();
-    const parsed = maintenanceBlockSchema.safeParse(body);
+    const parsed = maintenanceBlockSchema.safeParse(await req.json());
     if (!parsed.success) {
       return NextResponse.json(
-        { error: parsed.error.issues[0]?.message ?? "Invalid maintenance block request." },
+        { error: parsed.error.issues[0]?.message ?? "Invalid maintenance block." },
         { status: 400 }
       );
     }
-
     const result = await createMaintenanceBlock(user, parsed.data);
     return NextResponse.json(result, { status: 201 });
   } catch (err) {
@@ -22,7 +20,7 @@ export async function POST(req: Request) {
       return NextResponse.json(err.payload, { status: err.status });
     }
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Failed to create maintenance block" },
+      { error: err instanceof Error ? err.message : "Failed to block room." },
       { status: 500 }
     );
   }
