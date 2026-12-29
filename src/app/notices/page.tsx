@@ -34,16 +34,24 @@ export default function NoticesPage() {
   const [notices, setNotices] = useState<NoticeView[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const loadNotices = useCallback(async () => {
     setLoading(true);
+    setError(null);
     try {
       const res = await fetch("/api/notices");
-      if (!res.ok) return;
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        setError(d.error ?? `Could not load notices (HTTP ${res.status}).`);
+        return;
+      }
       const data = await res.json();
-      setNotices(data.notices ?? []);
-      setUnreadCount(data.unreadCount ?? 0);
+      setNotices(Array.isArray(data.notices) ? data.notices : []);
+      setUnreadCount(typeof data.unreadCount === "number" ? data.unreadCount : 0);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not load notices.");
     } finally {
       setLoading(false);
     }
@@ -98,6 +106,19 @@ export default function NoticesPage() {
           </button>
         )}
       </div>
+
+      {error && (
+        <div className="border border-alert text-alert bg-sheet radius p-4 text-[15px] flex flex-wrap items-center justify-between gap-3">
+          <span>{error}</span>
+          <button
+            type="button"
+            onClick={() => void loadNotices()}
+            className="min-h-[44px] px-4 radius border border-alert bg-sheet text-alert font-semibold cursor-pointer"
+          >
+            Try again
+          </button>
+        </div>
+      )}
 
       {loading ? (
         <div className="border-t border-b border-line bg-sheet divide-y divide-line" aria-hidden="true">

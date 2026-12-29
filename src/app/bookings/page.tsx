@@ -56,23 +56,30 @@ function MyBookingsInner() {
   const [bookings, setBookings] = useState<BookingView[]>([]);
   const [standing, setStanding] = useState<StudentStanding | null>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
 
   const loadData = useCallback(async () => {
     setLoading(true);
+    setError(null);
     try {
       const [bRes, sRes] = await Promise.all([
         fetch("/api/bookings?mine=true"),
         fetch("/api/strikes"),
       ]);
-      if (bRes.ok) {
-        const b = await bRes.json();
-        setBookings(b.bookings ?? []);
+      if (!bRes.ok) {
+        const d = await bRes.json().catch(() => ({}));
+        setError(d.error ?? `Could not load bookings (HTTP ${bRes.status}).`);
+        return;
       }
+      const b = await bRes.json();
+      setBookings(Array.isArray(b.bookings) ? b.bookings : []);
       if (sRes.ok) {
         const s = await sRes.json();
         setStanding(s.standing ?? null);
       }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not load bookings.");
     } finally {
       setLoading(false);
     }
@@ -181,6 +188,19 @@ function MyBookingsInner() {
             </details>
           )}
         </section>
+      )}
+
+      {error && (
+        <div className="border border-alert text-alert bg-sheet radius p-4 text-[15px] flex flex-wrap items-center justify-between gap-3">
+          <span>{error}</span>
+          <button
+            type="button"
+            onClick={() => void loadData()}
+            className="min-h-[44px] px-4 radius border border-alert bg-sheet text-alert font-semibold cursor-pointer"
+          >
+            Try again
+          </button>
+        </div>
       )}
 
       {loading ? (

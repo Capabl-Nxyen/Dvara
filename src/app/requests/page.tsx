@@ -14,6 +14,7 @@ function RequestsInboxInner() {
 
   const [requests, setRequests] = useState<BookingView[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [rejectingId, setRejectingId] = useState<string | null>(null);
   const [selectedReason, setSelectedReason] = useState<string>(REJECT_REASONS[0]);
   const [customReason, setCustomReason] = useState("");
@@ -27,11 +28,18 @@ function RequestsInboxInner() {
       return;
     }
     setLoading(true);
+    setError(null);
     try {
       const res = await fetch("/api/bookings?facultyInbox=true");
-      if (!res.ok) return;
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        setError(d.error ?? `Could not load requests (HTTP ${res.status}).`);
+        return;
+      }
       const data = await res.json();
-      setRequests(data.bookings ?? []);
+      setRequests(Array.isArray(data.bookings) ? data.bookings : []);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not load requests.");
     } finally {
       setLoading(false);
     }
@@ -75,6 +83,19 @@ function RequestsInboxInner() {
               : "Faculty approval is required before a key code is issued."}
         </p>
       </div>
+
+      {error && (
+        <div className="border border-alert text-alert bg-sheet radius p-4 text-[15px] flex flex-wrap items-center justify-between gap-3">
+          <span>{error}</span>
+          <button
+            type="button"
+            onClick={() => void loadInbox()}
+            className="min-h-[44px] px-4 radius border border-alert bg-sheet text-alert font-semibold cursor-pointer"
+          >
+            Try again
+          </button>
+        </div>
+      )}
 
       {!canReview ? (
         <div className="bg-sheet border border-line p-5 space-y-3">

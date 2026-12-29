@@ -209,40 +209,52 @@ export default function AdminPage() {
   const [displace, setDisplace] = useState(false);
   const [maintError, setMaintError] = useState<string | null>(null);
   const [maintConflicts, setMaintConflicts] = useState<MaintenanceConflictItem[]>([]);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const isAdmin = user?.role === "admin";
 
   const loadAll = useCallback(async () => {
-    const [rRes, aRes] = await Promise.all([
-      fetch(`/api/rooms?date=${todayIstDate()}`),
-      fetch("/api/admin/audit-logs?limit=30"),
-    ]);
-    if (rRes.ok) {
-      const r = await rRes.json();
-      const list: Room[] = (r.rooms ?? []).map((x: { room: Room }) => x.room);
-      setRooms(list);
-      setRoomId((prev) => prev || list[0]?.id || "");
-    }
-    if (aRes.ok) {
-      const a = await aRes.json();
-      setLogs(a.logs ?? []);
-    }
-    if (isAdmin) {
-      const [sRes, bRes] = await Promise.all([
-        fetch("/api/strikes"),
-        fetch("/api/bookings"),
+    setLoadError(null);
+    try {
+      const [rRes, aRes] = await Promise.all([
+        fetch(`/api/rooms?date=${todayIstDate()}`),
+        fetch("/api/admin/audit-logs?limit=30"),
       ]);
-      if (sRes.ok) {
-        const s = await sRes.json();
-        setStrikes(s.strikes ?? []);
+      if (!rRes.ok) {
+        const d = await rRes.json().catch(() => ({}));
+        setLoadError(d.error ?? `Could not load rooms (HTTP ${rRes.status}).`);
+      } else {
+        const r = await rRes.json();
+        const list: Room[] = Array.isArray(r.rooms) ? r.rooms.map((x: { room: Room }) => x.room) : [];
+        setRooms(list);
+        setRoomId((prev) => prev || list[0]?.id || "");
       }
-      if (bRes.ok) {
-        const b = await bRes.json();
-        const all: BookingView[] = b.bookings ?? [];
-        setLockedBookings(all.filter((x) => x.status === "confirmed" && x.keyLocked));
-        setActiveBookings(all.filter((x) => x.status === "held" || x.status === "confirmed"));
+      if (aRes.ok) {
+        const a = await aRes.json();
+        setLogs(Array.isArray(a.logs) ? a.logs : []);
       }
+      if (isAdmin) {
+        const [sRes, bRes] = await Promise.all([
+          fetch("/api/strikes"),
+          fetch("/api/bookings"),
+        ]);
+        if (sRes.ok) {
+          const s = await sRes.json();
+          setStrikes(Array.isArray(s.strikes) ? s.strikes : []);
+        }
+        if (bRes.ok) {
+          const b = await bRes.json();
+          const all: BookingView[] = Array.isArray(b.bookings) ? b.bookings : [];
+          setLockedBookings(all.filter((x) => x.status === "confirmed" && x.keyLocked));
+          setActiveBookings(all.filter((x) => x.status === "held" || x.status === "confirmed"));
+        } else {
+          const d = await bRes.json().catch(() => ({}));
+          setLoadError(d.error ?? `Could not load bookings (HTTP ${bRes.status}).`);
+        }
+      }
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : "Could not load admin register.");
     }
   }, [isAdmin]);
 
@@ -365,6 +377,19 @@ export default function AdminPage() {
           </button>
         )}
       </div>
+
+      {loadError && (
+        <div className="border border-alert text-alert bg-sheet radius p-4 text-[15px] flex flex-wrap items-center justify-between gap-3">
+          <span>{loadError}</span>
+          <button
+            type="button"
+            onClick={() => void loadAll()}
+            className="min-h-[44px] px-4 radius border border-alert bg-sheet text-alert font-semibold cursor-pointer"
+          >
+            Try again
+          </button>
+        </div>
+      )}
 
       {!isAdmin && (
         <div className="bg-sheet border border-line p-5 space-y-3">

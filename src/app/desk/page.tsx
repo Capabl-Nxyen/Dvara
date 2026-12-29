@@ -21,6 +21,7 @@ function SecurityDeskInner() {
   const [condition, setCondition] = useState<RoomCondition>("fine");
   const [note, setNote] = useState("");
   const [errorText, setErrorText] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const canOperate = user?.role === "security" || user?.role === "admin";
@@ -31,17 +32,24 @@ function SecurityDeskInner() {
       return;
     }
     setLoading(true);
+    setLoadError(null);
     try {
       const res = await fetch("/api/bookings?desk=true");
-      if (!res.ok) return;
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        setLoadError(d.error ?? `Could not load handovers (HTTP ${res.status}).`);
+        return;
+      }
       const data = await res.json();
-      const list: BookingView[] = data.bookings ?? [];
+      const list: BookingView[] = Array.isArray(data.bookings) ? data.bookings : [];
       setBookings(list);
       setSelectedId((curr) => {
         if (focusId && list.some((b) => b.id === focusId)) return focusId;
         if (curr && list.some((b) => b.id === curr)) return curr;
         return list[0]?.id ?? null;
       });
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : "Could not load handovers.");
     } finally {
       setLoading(false);
     }
@@ -176,6 +184,19 @@ function SecurityDeskInner() {
         <h1 className="text-[34px] font-bold leading-tight text-board">Key desk</h1>
         <p className="text-[15px] text-board/75">Check ID card, enter 6-digit code.</p>
       </div>
+
+      {loadError && (
+        <div className="border border-alert text-alert bg-sheet radius p-4 text-[15px] flex flex-wrap items-center justify-between gap-3">
+          <span>{loadError}</span>
+          <button
+            type="button"
+            onClick={() => void loadDesk()}
+            className="min-h-[44px] px-4 radius border border-alert bg-sheet text-alert font-semibold cursor-pointer"
+          >
+            Try again
+          </button>
+        </div>
+      )}
 
       {/* Laptop split: handovers left, keypad right */}
       <div className="grid grid-cols-1 md:grid-cols-[1fr_400px] gap-6 items-start">

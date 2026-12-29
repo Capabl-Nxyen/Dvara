@@ -154,9 +154,16 @@ export function RoomsRegister({ initialDateIst }: { initialDateIst: string }) {
       </div>
 
       {error && (
-        <p className="border border-alert text-alert bg-sheet radius p-4 text-[15px]">
-          {error}
-        </p>
+        <div className="border border-alert text-alert bg-sheet radius p-4 text-[15px] flex flex-wrap items-center justify-between gap-3">
+          <span>{error}</span>
+          <button
+            type="button"
+            onClick={() => void loadRooms()}
+            className="min-h-[44px] px-4 radius border border-alert bg-sheet text-alert font-semibold cursor-pointer"
+          >
+            Try again
+          </button>
+        </div>
       )}
 
       {/* Laptop layout: room rows left, 400px request panel right */}
