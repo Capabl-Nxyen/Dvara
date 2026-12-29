@@ -15,6 +15,11 @@ CREATE TABLE IF NOT EXISTS users (
   CHECK (email LIKE '%@example.org')
 );
 
+-- Idempotent migration for databases created before the @example.org switch
+ALTER TABLE users DROP CONSTRAINT IF EXISTS users_email_check;
+UPDATE users SET email = replace(email, '@iith.ac.in', '@example.org') WHERE email LIKE '%@iith.ac.in';
+ALTER TABLE users ADD CONSTRAINT users_email_check CHECK (email LIKE '%@example.org');
+
 -- 2. Bookable campus resources (sports courts, club/seminar rooms, shared lab gear)
 CREATE TABLE IF NOT EXISTS resources (
   id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
