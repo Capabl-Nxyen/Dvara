@@ -66,11 +66,18 @@ Read these ten files in order to understand every critical invariant, edge case,
 
 ## 7. `src/lib/booking-service.ts` — The Transactional Core
 - **What it does:** Orchestrates every workflow mutation: `createRoomRequest`, `decideFacultyRequest`, `giveKeyWithCode`, `returnKey`, `releaseBookingAsAdmin`, `moveBookingToRoomAsAdmin`, `createMaintenanceBlock`, `runLazyExpiryInTx`, and `ensureDailyDemoReset`.
-- **The one function to understand:** `moveBookingToRoomAsAdmin(actor, bookingId, targetRoomId, reason)` — reads the current room, takes `pg_advisory_xact_lock` on **both** rooms in sorted ID order, checks AV/projector compatibility, updates `booking_allocations.resource_id` (letting `EXCLUDE USING gist` block conflicts with `23P01`), keeps `key_code` unchanged, and writes audit + `moved` notice in one transaction.
-- **Judge Q1:** *Why sort the two room IDs before locking them?*  
+- **The one function to understand:** `createRoomRequest(actor, input)` — acquires `SELECT id FROM users WHERE id = $1 FOR UPDATE` (quota lock) and `pg_advisory_xact_lock(hashtext(room_id::text))` (room lock), runs lazy expiry, checks 3-strike suspension and max 2 open requests, inserts `bookings` + `booking_allocations` + `audit_logs` + `notices` in one transaction, and retries once on deadlock `40P01` before returning `409`.
+- **Also inside this file (must know for Q&A):**
+  - **Booking transaction & locks:** Locks the user row first (`FOR UPDATE`), then takes sorted room advisory locks so concurrent double-clicks serialize cleanly without AB-BA deadlocks.
+  - **Quota lock:** Counting open `held` rows happens strictly *after* locking the student's `users` row inside the insert transaction, closing the TOCTOU race (`1×201 + 1×409 QUOTA_EXCEEDED`).
+  - **Lazy expiry (`runLazyExpiryInTx`):** Uses `FOR UPDATE OF b SKIP LOCKED` to expire unanswered `held` rows, mark uncollected `confirmed` keys as `no_show` (+1 strike), and insert deduplicated `key_overdue` notices — no external cron required.
+  - **Demo reset (`ensureDailyDemoReset` & `resetDemoDataInTx`):** In `DEMO_MODE=true`, resets sample data relative to `now()` on the first request of a new IST day or after 60 idle minutes under `pg_advisory_xact_lock(hashtext('slotlock:daily-reset'))`, throttling `last_active_at` writes to at most once per minute in SQL.
+  - **Admin move (`moveBookingToRoomAsAdmin`):** Takes `pg_advisory_xact_lock` on **both** rooms in sorted ID order, checks AV/projector compatibility, updates `booking_allocations.resource_id` (letting `EXCLUDE USING gist` block conflicts with `23P01`), keeps `key_code` unchanged, and writes audit + `moved` notice in one transaction.
+  - **Key custody (`giveKeyWithCode` & `returnKey`):** Uses `crypto.timingSafeEqual` on the 6-digit code; commits wrong-attempt counters (`5` tries → locked) by returning a result object inside `withTransaction` and throwing `409` inside `.then(...)` after `COMMIT`.
+- **Judge Q1:** *Why sort the two room IDs before locking them in `moveBookingToRoomAsAdmin`?*  
   **Answer:** If Admin 1 moves `LH-2 → LH-3` while Admin 2 moves `LH-3 → LH-2`, unsorted locks deadlock (`40P01`). Sorting guarantees both acquire locks in the exact same order.
-- **Judge Q2:** *How do you handle a failed key code attempt if throwing usually rolls back the transaction?*  
-  **Answer:** `giveKeyWithCode` commits the incremented `key_failed_attempts` (and `key_locked = true` on the 5th wrong try) by returning a result object inside `withTransaction`, and only throws `SlotLockError(409)` inside `.then(...)` after `COMMIT`.
+- **Judge Q2:** *Why does `ensureDailyDemoReset` take the advisory lock only when a reset is actually due?*  
+  **Answer:** Normal requests only check `demo_meta` and update `last_active_at` at most once per minute with a SQL guard, avoiding unnecessary lock contention on every page load.
 
 ---
 
