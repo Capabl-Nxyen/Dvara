@@ -29,11 +29,32 @@ export function AdminPanel({
   const [displaceExisting, setDisplaceExisting] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [sweeping, setSweeping] = useState(false);
+  const [resetting, setResetting] = useState(false);
   const [feedback, setFeedback] = useState<{
     type: "ok" | "warn" | "err";
     text: string;
     displaced?: Array<{ id: string; purpose: string; userName: string; startsAt: string; endsAt: string }>;
   } | null>(null);
+
+  async function handleResetDemo() {
+    setResetting(true);
+    setFeedback(null);
+    try {
+      const res = await fetch("/api/admin/reset-demo", { method: "POST" });
+      const data = await res.json();
+      if (!res.ok) {
+        setFeedback({ type: "err", text: data.error ?? "Demo reset failed." });
+        return;
+      }
+      setFeedback({
+        type: "ok",
+        text: `Reset demo data complete — ${data.bookings} bookings re-seeded relative to today (IST).`,
+      });
+      onDataMutated();
+    } finally {
+      setResetting(false);
+    }
+  }
 
   async function handleSweep() {
     setSweeping(true);
@@ -247,14 +268,24 @@ export function AdminPanel({
               constraint&apos;s partial predicate. SlotLock pairs an indexed sweeper with
               opportunistic clearing inside <code className="font-mono">POST /api/bookings</code>.
             </p>
-            <button
-              type="button"
-              disabled={sweeping}
-              onClick={handleSweep}
-              className="w-full py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 disabled:opacity-50 cursor-pointer"
-            >
-              {sweeping ? "Sweeping expired holds..." : "Run Sweep Now"}
-            </button>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <button
+                type="button"
+                disabled={sweeping}
+                onClick={handleSweep}
+                className="w-full py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 disabled:opacity-50 cursor-pointer"
+              >
+                {sweeping ? "Sweeping expired holds..." : "Run Sweep Now"}
+              </button>
+              <button
+                type="button"
+                disabled={resetting}
+                onClick={handleResetDemo}
+                className="w-full py-2 rounded-xl border border-slate-300 bg-white text-slate-800 text-xs font-semibold hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
+              >
+                {resetting ? "Resetting..." : "Reset demo data"}
+              </button>
+            </div>
           </div>
 
           <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm">

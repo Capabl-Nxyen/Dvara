@@ -930,3 +930,103 @@ export async function listAuditLogs(limit = 30): Promise<AuditLogEntry[]> {
     createdAt: new Date(r.created_at).toISOString(),
   }));
 }
+
+export async function resetDemoData(actor: SessionUser): Promise<{
+  resources: number;
+  users: number;
+  bookings: number;
+  resetAt: string;
+}> {
+  const counts = await withTransaction(async (client) => {
+    // Serialize reset cleanly
+    await client.query("SELECT pg_advisory_xact_lock(hashtext('slotlock:reset-demo'))");
+
+    await client.query("DELETE FROM audit_logs");
+    await client.query("DELETE FROM bookings");
+
+    // Ensure synthetic @example.org users exist
+    await client.query(`
+      INSERT INTO users (id, email, full_name, role, department) VALUES
+        ('11111111-1111-4111-8111-111111111101', 'student@example.org', 'Aarav Kulkarni',       'student',  'Computer Science'),
+        ('11111111-1111-4111-8111-111111111102', 'clubrep@example.org', 'Diya Nair (Club Rep)', 'club_rep', 'Sports & Cultural Council'),
+        ('11111111-1111-4111-8111-111111111103', 'admin@example.org',   'Sports Complex Admin', 'admin',    'SNCC Operations')
+      ON CONFLICT (id) DO UPDATE SET
+        email = EXCLUDED.email,
+        full_name = EXCLUDED.full_name,
+        role = EXCLUDED.role,
+        department = EXCLUDED.department
+    `);
+
+    // Re-seed relative-to-today IST sample bookings so the grid is never empty
+    await client.query(`
+      DO $$
+      DECLARE
+        today_ist DATE := (now() AT TIME ZONE 'Asia/Kolkata')::date;
+      BEGIN
+        INSERT INTO bookings (id, user_id, starts_at, ends_at, status, purpose, team_tag, idempotency_key)
+        VALUES
+          ('33333333-3333-4333-8333-333333333301', '11111111-1111-4111-8111-111111111101',
+           ((today_ist + time '18:00') AT TIME ZONE 'Asia/Kolkata'),
+           ((today_ist + time '19:00') AT TIME ZONE 'Asia/Kolkata'),
+           'confirmed', 'Inter-Hostel Doubles Warmup', 'Kapila Block', 'seed-squash1-1800'),
+          ('33333333-3333-4333-8333-333333333302', '11111111-1111-4111-8111-111111111102',
+           ((today_ist + time '19:00') AT TIME ZONE 'Asia/Kolkata'),
+           ((today_ist + time '20:00') AT TIME ZONE 'Asia/Kolkata'),
+           'checked_in', 'Squash Club Ladder Match', 'IITH Squash Club', 'seed-squash1-1900'),
+          ('33333333-3333-4333-8333-333333333304', '11111111-1111-4111-8111-111111111102',
+           ((today_ist + time '14:00') AT TIME ZONE 'Asia/Kolkata'),
+           ((today_ist + time '15:00') AT TIME ZONE 'Asia/Kolkata'),
+           'confirmed', 'Elan & nVision Tech Briefing (+ Projector)', 'Lambda Club', 'seed-seminar-buffer'),
+          ('33333333-3333-4333-8333-333333333305', '11111111-1111-4111-8111-111111111103',
+           ((today_ist + time '06:00') AT TIME ZONE 'Asia/Kolkata'),
+           ((today_ist + time '22:00') AT TIME ZONE 'Asia/Kolkata'),
+           'maintenance', 'Court Flooring Resurfacing (Scheduled Outage)', 'Estate Maintenance', 'seed-badminton-maint'),
+          ('33333333-3333-4333-8333-333333333306', '11111111-1111-4111-8111-111111111101',
+           ((today_ist + time '10:00') AT TIME ZONE 'Asia/Kolkata'),
+           ((today_ist + time '12:00') AT TIME ZONE 'Asia/Kolkata'),
+           'confirmed', 'Rover Chassis Prototype Bracket', 'Robotics Club', 'seed-lab-print');
+
+        INSERT INTO bookings (id, user_id, starts_at, ends_at, status, hold_expires_at, purpose, team_tag, idempotency_key)
+        VALUES
+          ('33333333-3333-4333-8333-333333333303', '11111111-1111-4111-8111-111111111101',
+           ((today_ist + time '17:00') AT TIME ZONE 'Asia/Kolkata'),
+           ((today_ist + time '18:00') AT TIME ZONE 'Asia/Kolkata'),
+           'held', now() - interval '6 minutes',
+           'Tentative Practice (Hold Expired — Ready to Sweep)', 'Demo Hold', 'seed-expired-hold');
+
+        INSERT INTO booking_allocations (id, booking_id, resource_id, starts_at, ends_at, buffer_minutes, status)
+        VALUES
+          ('44444444-4444-4444-8444-444444444401', '33333333-3333-4333-8333-333333333301', '22222222-2222-4222-8222-222222222201',
+           ((today_ist + time '18:00') AT TIME ZONE 'Asia/Kolkata'), ((today_ist + time '19:00') AT TIME ZONE 'Asia/Kolkata'), 0, 'confirmed'),
+          ('44444444-4444-4444-8444-444444444402', '33333333-3333-4333-8333-333333333302', '22222222-2222-4222-8222-222222222201',
+           ((today_ist + time '19:00') AT TIME ZONE 'Asia/Kolkata'), ((today_ist + time '20:00') AT TIME ZONE 'Asia/Kolkata'), 0, 'checked_in'),
+          ('44444444-4444-4444-8444-444444444403', '33333333-3333-4333-8333-333333333303', '22222222-2222-4222-8222-222222222202',
+           ((today_ist + time '17:00') AT TIME ZONE 'Asia/Kolkata'), ((today_ist + time '18:00') AT TIME ZONE 'Asia/Kolkata'), 0, 'held'),
+          ('44444444-4444-4444-8444-444444444404', '33333333-3333-4333-8333-333333333304', '22222222-2222-4222-8222-222222222205',
+           ((today_ist + time '14:00') AT TIME ZONE 'Asia/Kolkata'), ((today_ist + time '15:00') AT TIME ZONE 'Asia/Kolkata'), 15, 'confirmed'),
+          ('44444444-4444-4444-8444-444444444405', '33333333-3333-4333-8333-333333333304', '22222222-2222-4222-8222-222222222209',
+           ((today_ist + time '14:00') AT TIME ZONE 'Asia/Kolkata'), ((today_ist + time '15:00') AT TIME ZONE 'Asia/Kolkata'), 10, 'confirmed'),
+          ('44444444-4444-4444-8444-444444444406', '33333333-3333-4333-8333-333333333305', '22222222-2222-4222-8222-222222222204',
+           ((today_ist + time '06:00') AT TIME ZONE 'Asia/Kolkata'), ((today_ist + time '22:00') AT TIME ZONE 'Asia/Kolkata'), 0, 'maintenance'),
+          ('44444444-4444-4444-8444-444444444407', '33333333-3333-4333-8333-333333333306', '22222222-2222-4222-8222-222222222207',
+           ((today_ist + time '10:00') AT TIME ZONE 'Asia/Kolkata'), ((today_ist + time '12:00') AT TIME ZONE 'Asia/Kolkata'), 15, 'confirmed');
+      END $$;
+    `);
+
+    await writeAudit(
+      actor,
+      "demo.reset",
+      "Reset demo bookings and audit trail back to relative-to-today sample fixtures.",
+      { client }
+    );
+
+    const res = await client.query<{ resources: number; users: number; bookings: number }>(
+      `SELECT (SELECT count(*)::int FROM resources) AS resources,
+              (SELECT count(*)::int FROM users) AS users,
+              (SELECT count(*)::int FROM bookings) AS bookings`
+    );
+    return res.rows[0];
+  });
+
+  return { ...counts, resetAt: new Date().toISOString() };
+}
