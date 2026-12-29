@@ -135,7 +135,7 @@ export default function SecurityDeskPage() {
       <div className="divide-y divide-line border border-line bg-sheet">
         {bookings.length === 0 ? (
           <p className="p-5 text-[17px] text-board/75">
-            No approved handovers right now. Approve a request first.
+            No handovers right now. Switch to Admin and reset demo data for a live one.
           </p>
         ) : (
           bookings.map((b) => {
