@@ -11,13 +11,24 @@ const atkinson = Atkinson_Hyperlegible_Next({
 });
 
 export const metadata: Metadata = {
-  title: "Room register — SlotLock",
-  description: "Lecture-hall classroom booking with faculty approval and key custody.",
+  title: {
+    default: "Rooms — SlotLock",
+    template: "%s — SlotLock",
+  },
+  description:
+    "Lecture-hall classroom register with faculty approval, 6-digit key custody, and conflict-free scheduling.",
+  openGraph: {
+    title: "SlotLock — Campus room register",
+    description:
+      "Book a lecture-hall classroom from request through faculty approval and Security Desk key return.",
+    type: "website",
+  },
 };
 
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
+  themeColor: "#17352E",
 };
 
 export default function RootLayout({
