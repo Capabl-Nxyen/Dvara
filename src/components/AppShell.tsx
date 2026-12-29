@@ -336,7 +336,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <button
               type="button"
               onClick={hideGuide}
-              className="text-board/65 hover:text-board underline underline-offset-4 cursor-pointer shrink-0"
+              className="text-board/80 hover:text-board underline underline-offset-4 cursor-pointer shrink-0"
             >
               Close
             </button>

@@ -9,8 +9,10 @@ export async function generateMetadata({
   params: Promise<{ slug: string }>;
 }): Promise<Metadata> {
   const { slug } = await params;
+  const decoded = decodeURIComponent(slug);
   return {
-    title: `${decodeURIComponent(slug)} door sign`,
+    title: `${decoded} door sign`,
+    description: `Live read-only availability and today's next bookings for ${decoded}.`,
   };
 }
 

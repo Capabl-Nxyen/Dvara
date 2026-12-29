@@ -7,6 +7,8 @@ export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
   title: "Rooms",
+  description:
+    "View lecture-hall classroom availability from 8 am to 10 pm and request a room with faculty approval.",
 };
 
 export default function HomePage() {

@@ -56,22 +56,22 @@ export function DoorSignView({ roomSlug }: { roomSlug: string }) {
 
   if (error) {
     return (
-      <div className="max-w-[1120px] mx-auto px-6 py-12 space-y-4">
+      <main className="max-w-[1120px] mx-auto px-6 py-12 space-y-4">
         <p className="text-[22px] font-bold text-alert">{error}</p>
         <Link href="/" className="text-[17px] underline underline-offset-4 text-board">
           Back to rooms
         </Link>
-      </div>
+      </main>
     );
   }
 
   if (!data) {
     return (
-      <div className="max-w-[1120px] mx-auto px-6 py-12 space-y-6" aria-hidden="true">
+      <main className="max-w-[1120px] mx-auto px-6 py-12 space-y-6" aria-hidden="true">
         <div className="skeleton h-10 w-36" />
         <div className="skeleton h-16 w-96 max-w-full" />
         <div className="skeleton h-24 w-full" />
-      </div>
+      </main>
     );
   }
 
@@ -83,7 +83,7 @@ export function DoorSignView({ roomSlug }: { roomSlug: string }) {
         : "bg-sheet text-board";
 
   return (
-    <div className="max-w-[1120px] mx-auto px-6 py-8 sm:py-12 space-y-8">
+    <main className="max-w-[1120px] mx-auto px-6 py-8 sm:py-12 space-y-8">
       <div className="flex flex-wrap items-baseline justify-between gap-4 border-b border-line pb-4">
         <h1 className="text-[34px] font-bold text-board">{data.room.name}</h1>
         <p className="text-[17px] text-board/75">
@@ -146,11 +146,11 @@ export function DoorSignView({ roomSlug }: { roomSlug: string }) {
             Tap to refresh
           </button>
         ) : (
-          <p className="text-[13px] text-board/65 tabular">
+          <p className="text-[13px] text-board/80 tabular">
             Updated {formatIstTime12(data.checkedAt)} · refreshes every 30 s
           </p>
         )}
       </div>
-    </div>
+    </main>
   );
 }

@@ -202,6 +202,7 @@ export function RoomsRegister({ initialDateIst }: { initialDateIst: string }) {
                     {/* 8 am – 10 pm ribbon with hour labels */}
                     <div>
                       <div
+                        role="img"
                         className="relative h-6 w-full border border-line bg-paper overflow-hidden"
                         aria-label={`${room.name} schedule from 8 am to 10 pm`}
                       >
@@ -250,7 +251,7 @@ export function RoomsRegister({ initialDateIst }: { initialDateIst: string }) {
                           );
                         })}
                       </div>
-                      <div className="flex justify-between text-[13px] text-board/65 tabular mt-1">
+                      <div className="flex justify-between text-[13px] text-board/80 tabular mt-1">
                         {HOUR_MARKS.map((m) => (
                           <span key={m.h}>{m.label}</span>
                         ))}
