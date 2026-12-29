@@ -1,15 +1,20 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { useSession } from "@/components/AppShell";
 import { formatIstRange12, formatIstTime12 } from "@/lib/time";
 import type { BookingView, RoomCondition } from "@/lib/types";
 
 const DIGITS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "Clear", "0", "Back"] as const;
 
-export default function SecurityDeskPage() {
-  const { user, switchRole, notify, refreshKey } = useSession();
+function SecurityDeskInner() {
+  const searchParams = useSearchParams();
+  const focusId = searchParams.get("focus");
+  const { user, switchRole, notify, refreshKey, bumpRefresh } = useSession();
+
   const [bookings, setBookings] = useState<BookingView[]>([]);
+  const [loading, setLoading] = useState(true);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [code, setCode] = useState("");
   const [returnMode, setReturnMode] = useState(false);
@@ -21,16 +26,26 @@ export default function SecurityDeskPage() {
   const canOperate = user?.role === "security" || user?.role === "admin";
 
   const loadDesk = useCallback(async () => {
-    if (!canOperate) return;
-    const res = await fetch("/api/bookings?desk=true");
-    if (!res.ok) return;
-    const data = await res.json();
-    const list: BookingView[] = data.bookings ?? [];
-    setBookings(list);
-    setSelectedId((curr) =>
-      curr && list.some((b) => b.id === curr) ? curr : (list[0]?.id ?? null)
-    );
-  }, [canOperate]);
+    if (!canOperate) {
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    try {
+      const res = await fetch("/api/bookings?desk=true");
+      if (!res.ok) return;
+      const data = await res.json();
+      const list: BookingView[] = data.bookings ?? [];
+      setBookings(list);
+      setSelectedId((curr) => {
+        if (focusId && list.some((b) => b.id === focusId)) return focusId;
+        if (curr && list.some((b) => b.id === curr)) return curr;
+        return list[0]?.id ?? null;
+      });
+    } finally {
+      setLoading(false);
+    }
+  }, [canOperate, focusId]);
 
   useEffect(() => {
     void loadDesk();
@@ -38,19 +53,19 @@ export default function SecurityDeskPage() {
 
   const selected = bookings.find((b) => b.id === selectedId) ?? null;
 
-  function pressKey(key: string) {
+  const pressKey = useCallback((key: string) => {
     setErrorText(null);
     if (key === "Clear") {
       setCode("");
     } else if (key === "Back") {
       setCode((c) => c.slice(0, -1));
-    } else if (code.length < 6) {
-      setCode((c) => c + key);
+    } else {
+      setCode((c) => (c.length < 6 ? c + key : c));
     }
-  }
+  }, []);
 
-  async function handleGiveKey() {
-    if (!selected) return;
+  const handleGiveKey = useCallback(async () => {
+    if (!selected || busy) return;
     if (code.length !== 6) {
       setErrorText("Enter the 6-digit code shown on the student pass.");
       return;
@@ -72,14 +87,15 @@ export default function SecurityDeskPage() {
       }
       setCode("");
       notify("Key given");
+      bumpRefresh();
       void loadDesk();
     } finally {
       setBusy(false);
     }
-  }
+  }, [selected, busy, code, loadDesk, notify, bumpRefresh]);
 
-  async function handleReturnKey() {
-    if (!selected) return;
+  const handleReturnKey = useCallback(async () => {
+    if (!selected || busy) return;
     setBusy(true);
     setErrorText(null);
     try {
@@ -97,17 +113,47 @@ export default function SecurityDeskPage() {
       setNote("");
       setCondition("fine");
       notify(data.strikeIssued ? "Key taken back — strike logged" : "Key taken back");
+      bumpRefresh();
       void loadDesk();
     } finally {
       setBusy(false);
     }
-  }
+  }, [selected, busy, condition, note, loadDesk, notify, bumpRefresh]);
+
+  // Physical keyboard support: 0-9, Backspace, Enter
+  useEffect(() => {
+    if (!canOperate || !selected) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      if (returnMode) {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          void handleReturnKey();
+        } else if (e.key === "Escape") {
+          setReturnMode(false);
+        }
+        return;
+      }
+      if (/^[0-9]$/.test(e.key)) {
+        pressKey(e.key);
+      } else if (e.key === "Backspace") {
+        e.preventDefault();
+        pressKey("Back");
+      } else if (e.key === "Enter" && selected.status === "confirmed" && !selected.keyLocked && code.length === 6) {
+        e.preventDefault();
+        void handleGiveKey();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [canOperate, selected, returnMode, pressKey, handleGiveKey, handleReturnKey, code.length]);
 
   if (!canOperate) {
     return (
-      <div className="space-y-4">
-        <h1 className="text-[34px] font-bold text-board">Desk</h1>
-        <div className="bg-sheet border border-line p-5 space-y-3">
+      <div className="space-y-4 max-w-[70ch]">
+        <h1 className="text-[34px] font-bold text-board">Key desk</h1>
+        <div className="bg-sheet border border-line p-6 space-y-3">
           <p className="text-[17px] font-semibold">Security desk login required</p>
           <p className="text-[15px] text-board/75">
             Switch to Security desk to hand over and collect classroom keys.
@@ -115,7 +161,7 @@ export default function SecurityDeskPage() {
           <button
             type="button"
             onClick={() => void switchRole("security")}
-            className="min-h-[48px] px-5 rounded bg-board text-sheet text-[17px] font-semibold cursor-pointer"
+            className="min-h-[48px] px-6 radius bg-board text-sheet text-[17px] font-semibold cursor-pointer active:opacity-80"
           >
             Switch to Security desk
           </button>
@@ -125,218 +171,232 @@ export default function SecurityDeskPage() {
   }
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       <div>
         <h1 className="text-[34px] font-bold leading-tight text-board">Key desk</h1>
         <p className="text-[15px] text-board/75">Check ID card, enter 6-digit code.</p>
       </div>
 
-      {/* Handover list */}
-      <div className="divide-y divide-line border border-line bg-sheet">
-        {bookings.length === 0 ? (
-          <p className="p-5 text-[17px] text-board/75">
-            No handovers right now. Switch to Admin and reset demo data for a live one.
-          </p>
-        ) : (
-          bookings.map((b) => {
-            const active = b.id === selectedId;
-            return (
-              <button
-                key={b.id}
-                type="button"
-                onClick={() => {
-                  setSelectedId(b.id);
-                  setCode("");
-                  setReturnMode(false);
-                  setErrorText(null);
-                }}
-                className={`w-full min-h-[60px] px-4 py-3 text-left flex items-center justify-between gap-3 cursor-pointer ${
-                  active ? "bg-paper border-l-4 border-l-board" : "hover:bg-paper/60"
-                }`}
-              >
-                <div className="min-w-0">
-                  <p className="text-[22px] font-bold text-board leading-tight">
-                    {b.roomName}{" "}
-                    <span className="text-[15px] font-normal text-board/75">
-                      {formatIstRange12(b.startsAt, b.endsAt)}
-                    </span>
-                  </p>
-                  <p className="text-[15px] text-board/75 truncate">
-                    {b.userName} · {b.purpose}
-                  </p>
+      {/* Laptop split: handovers left, keypad right */}
+      <div className="grid grid-cols-1 md:grid-cols-[1fr_400px] gap-6 items-start">
+        <div className="divide-y divide-line border-t border-b border-line bg-sheet">
+          {loading ? (
+            <div className="p-4 space-y-3" aria-hidden="true">
+              {[0, 1, 2].map((i) => (
+                <div key={i} className="space-y-2 py-2">
+                  <div className="skeleton h-6 w-48" />
+                  <div className="skeleton h-4 w-64" />
                 </div>
-                <span
-                  className={`shrink-0 px-2.5 py-1 border text-[13px] font-semibold ${
-                    b.isOverdue
-                      ? "border-alert text-alert"
-                      : b.keyLocked
+              ))}
+            </div>
+          ) : bookings.length === 0 ? (
+            <p className="p-6 text-[17px] text-board/75">
+              No handovers right now. Switch to Admin and reset demo data for a live one.
+            </p>
+          ) : (
+            bookings.map((b) => {
+              const active = b.id === selectedId;
+              return (
+                <button
+                  key={b.id}
+                  type="button"
+                  onClick={() => {
+                    setSelectedId(b.id);
+                    setCode("");
+                    setReturnMode(false);
+                    setErrorText(null);
+                  }}
+                  className={`w-full min-h-[60px] px-4 py-3 text-left flex items-center justify-between gap-3 cursor-pointer active:bg-line/40 ${
+                    active ? "bg-paper border-l-4 border-l-board" : "hover:bg-paper/60"
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <p className="text-[22px] font-bold text-board leading-tight">
+                      {b.roomName}{" "}
+                      <span className="text-[15px] font-normal text-board/75 tabular">
+                        {formatIstRange12(b.startsAt, b.endsAt)}
+                      </span>
+                    </p>
+                    <p className="text-[15px] text-board/75 truncate">
+                      {b.userName} · {b.purpose}
+                    </p>
+                  </div>
+                  <span
+                    className={`shrink-0 px-2 py-1 border text-[13px] font-semibold ${
+                      b.isOverdue || b.keyLocked
                         ? "border-alert text-alert"
                         : b.status === "key_out"
                           ? "bg-board text-sheet border-board"
                           : b.status === "returned"
                             ? "border-line text-board/60"
                             : "border-brass text-brass pattern-pending"
-                  }`}
-                >
-                  {b.isOverdue
-                    ? "Overdue"
-                    : b.keyLocked
-                      ? "Locked"
-                      : b.status === "key_out"
-                        ? "Key out"
-                        : b.status === "returned"
-                          ? "Returned"
-                          : "Ready"}
-                </span>
-              </button>
-            );
-          })
-        )}
-      </div>
-
-      {/* Active desk station */}
-      {selected && (
-        <section className="bg-sheet border-2 border-board p-5 space-y-5">
-          <div className="space-y-1">
-            <p className="text-[34px] font-bold leading-none text-board">{selected.roomName}</p>
-            <p className="text-[17px] text-board/80">
-              {selected.userName}
-              {selected.rollNo ? ` (${selected.rollNo})` : ""}
-            </p>
-            {selected.keyValidFrom && selected.keyValidUntil && selected.status === "confirmed" && (
-              <p className="text-[15px] text-board/75 tabular">
-                Pickup window: {formatIstTime12(selected.keyValidFrom)}–
-                {formatIstTime12(selected.keyValidUntil)}
-              </p>
-            )}
-            {selected.overdueWarning && (
-              <p className="text-[15px] font-semibold text-alert pt-1">
-                {selected.overdueWarning}
-              </p>
-            )}
-            {selected.keyLocked && (
-              <p className="text-[15px] font-semibold text-alert pt-1">
-                Code locked after 5 wrong tries. Ask Admin to reissue.
-              </p>
-            )}
-          </div>
-
-          {!returnMode ? (
-            <>
-              {/* Numeric code display */}
-              <div className="border-2 border-brass bg-paper py-4 text-center">
-                <p className="text-[13px] text-brass">6-digit key code</p>
-                <p className="text-[34px] font-bold tracking-[0.25em] tabular text-brass min-h-[44px]">
-                  {code.padEnd(6, "·")}
-                </p>
-                {selected.keyFailedAttempts > 0 && selected.status === "confirmed" && (
-                  <p className="text-[13px] text-alert">
-                    Wrong attempts: {selected.keyFailedAttempts}/5
-                  </p>
-                )}
-              </div>
-
-              {/* Touch numeric keypad */}
-              <div className="grid grid-cols-3 gap-2">
-                {DIGITS.map((k) => (
-                  <button
-                    key={k}
-                    type="button"
-                    onClick={() => pressKey(k)}
-                    className="min-h-[56px] rounded border border-line bg-paper text-[22px] font-semibold text-board tabular active:bg-line cursor-pointer"
-                  >
-                    {k}
-                  </button>
-                ))}
-              </div>
-            </>
-          ) : (
-            <div className="border border-line bg-paper p-4 space-y-3">
-              <p className="text-[17px] font-bold">Room condition</p>
-              <div className="grid grid-cols-3 gap-2">
-                {(
-                  [
-                    { id: "fine", label: "Fine" },
-                    { id: "not_cleaned", label: "Not cleaned" },
-                    { id: "damaged", label: "Damaged" },
-                  ] as const
-                ).map((opt) => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => setCondition(opt.id)}
-                    className={`min-h-[48px] px-2 rounded border text-[15px] font-semibold cursor-pointer ${
-                      condition === opt.id
-                        ? "bg-board text-sheet border-board"
-                        : "bg-sheet text-board border-line"
                     }`}
                   >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-              <input
-                type="text"
-                value={note}
-                onChange={(e) => setNote(e.target.value)}
-                placeholder="Optional note"
-                className="w-full min-h-[44px] px-3 rounded border border-line bg-sheet text-[17px]"
-              />
+                    {b.isOverdue
+                      ? "Overdue"
+                      : b.keyLocked
+                        ? "Locked"
+                        : b.status === "key_out"
+                          ? "Key out"
+                          : b.status === "returned"
+                            ? "Returned"
+                            : "Ready"}
+                  </span>
+                </button>
+              );
+            })
+          )}
+        </div>
+
+        {/* Right station */}
+        {selected && (
+          <section className="bg-sheet border-2 border-board p-6 space-y-4">
+            <div className="space-y-1">
+              <p className="text-[34px] font-bold leading-none text-board">{selected.roomName}</p>
+              <p className="text-[17px] text-board/80">
+                {selected.userName}
+                {selected.rollNo ? ` (${selected.rollNo})` : ""}
+              </p>
+              {selected.keyValidFrom && selected.keyValidUntil && selected.status === "confirmed" && (
+                <p className="text-[15px] text-board/75 tabular">
+                  Pickup: {formatIstTime12(selected.keyValidFrom)}–
+                  {formatIstTime12(selected.keyValidUntil)}
+                </p>
+              )}
+              {selected.overdueWarning && (
+                <p className="text-[15px] font-semibold text-alert pt-1">
+                  {selected.overdueWarning}
+                </p>
+              )}
+              {selected.keyLocked && (
+                <p className="text-[15px] font-semibold text-alert pt-1">
+                  Code locked after 5 wrong tries. Ask Admin to reissue.
+                </p>
+              )}
             </div>
-          )}
 
-          {errorText && (
-            <p className="border border-alert text-alert p-3 text-[15px] font-medium">
-              {errorText}
-            </p>
-          )}
-
-          {/* Two full-width desk actions */}
-          <div className="space-y-2.5">
             {!returnMode ? (
               <>
-                <button
-                  type="button"
-                  disabled={busy || selected.status !== "confirmed" || selected.keyLocked}
-                  onClick={() => void handleGiveKey()}
-                  className="w-full min-h-[56px] rounded bg-board text-sheet text-[22px] font-bold disabled:opacity-40 cursor-pointer"
-                >
-                  Give key
-                </button>
-                <button
-                  type="button"
-                  disabled={busy || selected.status !== "key_out"}
-                  onClick={() => {
-                    setReturnMode(true);
-                    setErrorText(null);
-                  }}
-                  className="w-full min-h-[56px] rounded border-2 border-board bg-sheet text-board text-[22px] font-bold disabled:opacity-40 cursor-pointer"
-                >
-                  Take key back
-                </button>
+                <div className="border-2 border-brass bg-paper py-4 text-center">
+                  <p className="text-[13px] text-brass">6-digit code</p>
+                  <p className="text-[34px] font-bold tracking-[0.25em] tabular text-brass min-h-[44px]">
+                    {code.padEnd(6, "·")}
+                  </p>
+                  {selected.keyFailedAttempts > 0 && selected.status === "confirmed" && (
+                    <p className="text-[13px] text-alert">
+                      Wrong attempts: {selected.keyFailedAttempts}/5
+                    </p>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-3 gap-2">
+                  {DIGITS.map((k) => (
+                    <button
+                      key={k}
+                      type="button"
+                      onClick={() => pressKey(k)}
+                      className="min-h-[56px] radius border border-line bg-paper text-[22px] font-semibold text-board tabular active:bg-line cursor-pointer"
+                    >
+                      {k}
+                    </button>
+                  ))}
+                </div>
               </>
             ) : (
-              <>
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => void handleReturnKey()}
-                  className="w-full min-h-[56px] rounded bg-board text-sheet text-[22px] font-bold cursor-pointer"
-                >
-                  Take key back
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setReturnMode(false)}
-                  className="w-full min-h-[48px] rounded border border-line bg-sheet text-board text-[17px] cursor-pointer"
-                >
-                  Back to keypad
-                </button>
-              </>
+              <div className="border border-line bg-paper p-4 space-y-3">
+                <p className="text-[17px] font-bold">Room condition</p>
+                <div className="grid grid-cols-3 gap-2">
+                  {(
+                    [
+                      { id: "fine", label: "Fine" },
+                      { id: "not_cleaned", label: "Not cleaned" },
+                      { id: "damaged", label: "Damaged" },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setCondition(opt.id)}
+                      className={`min-h-[48px] px-2 radius border text-[15px] font-semibold cursor-pointer active:opacity-80 ${
+                        condition === opt.id
+                          ? "bg-board text-sheet border-board"
+                          : "bg-sheet text-board border-line"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+                <input
+                  type="text"
+                  value={note}
+                  onChange={(e) => setNote(e.target.value)}
+                  placeholder="Optional note"
+                  className="w-full min-h-[44px] px-3 radius border border-line bg-sheet text-[17px]"
+                />
+              </div>
             )}
-          </div>
-        </section>
-      )}
+
+            {errorText && (
+              <p className="border border-alert text-alert p-3 radius text-[15px] font-medium">
+                {errorText}
+              </p>
+            )}
+
+            <div className="space-y-2">
+              {!returnMode ? (
+                <>
+                  <button
+                    type="button"
+                    disabled={busy || selected.status !== "confirmed" || selected.keyLocked}
+                    onClick={() => void handleGiveKey()}
+                    className="w-full min-h-[56px] radius bg-board text-sheet text-[22px] font-bold disabled:opacity-40 cursor-pointer active:opacity-80"
+                  >
+                    {busy ? "Checking..." : "Give key"}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy || selected.status !== "key_out"}
+                    onClick={() => {
+                      setReturnMode(true);
+                      setErrorText(null);
+                    }}
+                    className="w-full min-h-[56px] radius border-2 border-board bg-sheet text-board text-[22px] font-bold disabled:opacity-40 cursor-pointer active:bg-paper"
+                  >
+                    Take key back
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handleReturnKey()}
+                    className="w-full min-h-[56px] radius bg-board text-sheet text-[22px] font-bold cursor-pointer active:opacity-80"
+                  >
+                    {busy ? "Saving..." : "Take key back"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setReturnMode(false)}
+                    className="w-full min-h-[48px] radius border border-line bg-sheet text-board text-[17px] cursor-pointer active:bg-paper"
+                  >
+                    Back to keypad
+                  </button>
+                </>
+              )}
+            </div>
+          </section>
+        )}
+      </div>
     </div>
+  );
+}
+
+export default function SecurityDeskPage() {
+  return (
+    <Suspense fallback={<div className="skeleton h-64 w-full" />}>
+      <SecurityDeskInner />
+    </Suspense>
   );
 }

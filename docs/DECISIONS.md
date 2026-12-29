@@ -54,3 +54,9 @@ Exactly three events insert a row into `strikes`:
 3. **Damaged:** Key returned to Security Desk with room condition `damaged` (`returnKey`).
 
 Normal `fine` returns, cancellations, faculty rejections, approval expiries, maintenance displacements, and wrong-code lockouts do **not** issue strikes. Three uncleared strikes within 30 days pause new requests for **7 days from the 3rd (latest) active strike**. Admin can clear any strike with a mandatory reason (audit-logged).
+
+## 8. Door Sign 30-Minute Auto-Refresh Cap
+
+- **Decision:** The public read-only door sign (`/room/[slug]`) polls every 30 s only while the browser tab is visible (`!document.hidden`), and stops automatically after 30 minutes with a `"Tap to refresh"` button.
+- **Trade-off:** Protects free-tier Neon compute hours and prevents idle wallboards from keeping serverless Postgres awake 24/7. Downside: a hallway tablet left unattended longer than 30 min pauses updates until someone taps it.
+- **What breaks first at 10×:** Dozens of live corridor tablets polling Postgres every 30 s will create unnecessary DB wakeups and read load. First fix: cache `GET /api/rooms/[slug]/door` at the CDN edge (`s-maxage=15, stale-while-revalidate=30`) or push changes over SSE/WebSocket when bookings mutate.

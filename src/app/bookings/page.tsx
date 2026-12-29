@@ -162,31 +162,41 @@ export default function MyBookingsPage() {
       )}
 
       {loading ? (
-        <p className="py-8 text-[15px] text-board/75">Loading passes...</p>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6" aria-hidden="true">
+          {[0, 1].map((i) => (
+            <div key={i} className="border-2 border-line bg-sheet p-6 space-y-4 max-w-[420px] w-full">
+              <div className="skeleton h-14 w-32" />
+              <div className="skeleton h-5 w-48" />
+              <div className="skeleton h-4 w-full" />
+              <div className="skeleton h-11 w-32" />
+            </div>
+          ))}
+        </div>
       ) : bookings.length === 0 ? (
-        <div className="border border-line bg-sheet p-6 space-y-3">
+        <div className="border border-line bg-sheet p-6 space-y-3 max-w-[420px]">
           <p className="text-[17px] font-semibold">No room bookings yet.</p>
           <p className="text-[15px] text-board/75">
             Pick a classroom on the register to request a slot.
           </p>
           <Link
             href="/"
-            className="inline-flex items-center justify-center min-h-[44px] px-4 rounded bg-board text-sheet text-[15px] font-semibold"
+            className="inline-flex items-center justify-center min-h-[44px] px-4 radius bg-board text-sheet text-[15px] font-semibold"
           >
             Browse rooms
           </Link>
         </div>
       ) : (
-        <div className="space-y-5">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-start">
           {bookings.map((b) => {
             const stepIdx = activeStepIndex(b.status);
             const dateStr = formatIstDateLabel(todayIstDate(new Date(b.startsAt)));
             const isActive = b.status === "held" || b.status === "confirmed";
+            const linkedStrike = standing?.strikes.find((s) => s.bookingId === b.id);
 
             return (
               <article
                 key={b.id}
-                className="bg-sheet border-2 border-board p-5 space-y-4"
+                className="bg-sheet border-2 border-board p-6 space-y-4 w-full max-w-[420px]"
               >
                 {/* Pass header: 56px room number (the one bold element) */}
                 <div className="flex items-start justify-between gap-3">
@@ -298,7 +308,7 @@ export default function MyBookingsPage() {
                   </div>
                 )}
 
-                {b.decisionReason && b.status !== "confirmed" && (
+                {b.decisionReason && b.status !== "confirmed" && !linkedStrike && (
                   <p className="text-[15px] text-board/80">Note: {b.decisionReason}</p>
                 )}
 
@@ -309,21 +319,17 @@ export default function MyBookingsPage() {
                   </p>
                 )}
 
-                {(() => {
-                  const linkedStrike = standing?.strikes.find((s) => s.bookingId === b.id);
-                  if (!linkedStrike) return null;
-                  return (
-                    <p className="border border-alert text-alert p-3 text-[15px]">
-                      <strong>
-                        {linkedStrike.clearedAt ? "Strike cleared: " : "Strike issued: "}
-                      </strong>
-                      {linkedStrike.reason}
-                      {linkedStrike.clearedAt && linkedStrike.clearReason
-                        ? ` (cleared: ${linkedStrike.clearReason})`
-                        : ""}
-                    </p>
-                  );
-                })()}
+                {linkedStrike && (
+                  <p className="border border-alert text-alert p-3 text-[15px]">
+                    <strong>
+                      {linkedStrike.clearedAt ? "Strike cleared: " : "Strike issued: "}
+                    </strong>
+                    {linkedStrike.reason}
+                    {linkedStrike.clearedAt && linkedStrike.clearReason
+                      ? ` (cleared: ${linkedStrike.clearReason})`
+                      : ""}
+                  </p>
+                )}
 
                 {/* Footer actions */}
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-line">

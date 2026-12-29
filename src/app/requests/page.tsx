@@ -91,9 +91,22 @@ function RequestsInboxInner() {
           </button>
         </div>
       ) : loading ? (
-        <p className="py-6 text-[15px] text-board/75">Loading requests...</p>
+        <div className="divide-y divide-line border-t border-b border-line bg-sheet" aria-hidden="true">
+          {[0, 1].map((i) => (
+            <div key={i} className="p-4 flex items-center justify-between gap-4">
+              <div className="space-y-2 flex-1">
+                <div className="skeleton h-6 w-64 max-w-full" />
+                <div className="skeleton h-4 w-48 max-w-full" />
+              </div>
+              <div className="flex gap-2">
+                <div className="skeleton h-11 w-24" />
+                <div className="skeleton h-11 w-20" />
+              </div>
+            </div>
+          ))}
+        </div>
       ) : requests.length === 0 ? (
-        <div className="bg-sheet border border-line p-5 space-y-2">
+        <div className="bg-sheet border border-line p-6 space-y-2 max-w-[70ch]">
           <p className="text-[17px] font-semibold">No pending requests.</p>
           <p className="text-[15px] text-board/75">
             Requests naming you appear here when students book a classroom.
@@ -111,18 +124,15 @@ function RequestsInboxInner() {
                 key={r.id}
                 className={`p-4 space-y-3 ${focused ? "border-l-4 border-l-brass bg-paper/60" : ""}`}
               >
-                <div className="flex flex-wrap items-baseline justify-between gap-2">
-                  <div className="space-y-0.5">
+                <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+                  <div className="space-y-1 min-w-0">
                     <p className="text-[22px] font-bold text-board leading-tight">
                       {r.roomName} · {r.purpose}
                     </p>
                     <p className="text-[15px] text-board/80 tabular">
                       {dateStr}, {formatIstRange12(r.startsAt, r.endsAt)}
-                      {r.avNeeded ? " · AV needed" : ""}
-                    </p>
-                    <p className="text-[15px] text-board/75">
-                      {r.userName}
-                      {r.rollNo ? ` (${r.rollNo})` : ""}, {r.department}
+                      {r.avNeeded ? " · AV" : ""} · {r.userName}
+                      {r.rollNo ? ` (${r.rollNo})` : ""}
                     </p>
                     {r.holdExpiresAt && (
                       <p className="text-[13px] text-brass font-medium tabular">
@@ -130,31 +140,33 @@ function RequestsInboxInner() {
                       </p>
                     )}
                   </div>
+
+                  {!isRejecting && (
+                    <div className="flex gap-2 shrink-0">
+                      <button
+                        type="button"
+                        disabled={busyId === r.id}
+                        onClick={() => void decide(r.id, "approve")}
+                        className="min-h-[44px] px-4 radius bg-board text-sheet text-[15px] font-semibold cursor-pointer active:opacity-80 disabled:opacity-50"
+                      >
+                        Approve
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busyId === r.id}
+                        onClick={() => {
+                          setRejectingId(r.id);
+                          setSelectedReason(REJECT_REASONS[0]);
+                        }}
+                        className="min-h-[44px] px-4 radius border border-line bg-sheet text-board text-[15px] font-semibold cursor-pointer active:bg-paper"
+                      >
+                        Reject
+                      </button>
+                    </div>
+                  )}
                 </div>
 
-                {!isRejecting ? (
-                  <div className="flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      disabled={busyId === r.id}
-                      onClick={() => void decide(r.id, "approve")}
-                      className="min-h-[44px] px-5 rounded bg-board text-sheet text-[15px] font-semibold cursor-pointer disabled:opacity-50"
-                    >
-                      Approve
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busyId === r.id}
-                      onClick={() => {
-                        setRejectingId(r.id);
-                        setSelectedReason(REJECT_REASONS[0]);
-                      }}
-                      className="min-h-[44px] px-5 rounded border border-line bg-sheet text-board text-[15px] font-semibold cursor-pointer"
-                    >
-                      Reject
-                    </button>
-                  </div>
-                ) : (
+                {isRejecting && (
                   <div className="border border-line bg-paper p-3 space-y-3">
                     <p className="text-[15px] font-semibold">Choose a reason</p>
                     <div className="flex flex-wrap gap-2">
