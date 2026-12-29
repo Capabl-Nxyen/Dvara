@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { useSession } from "@/components/AppShell";
 import {
   formatIstDateLabel,
@@ -11,7 +12,7 @@ import {
   todayIstDate,
 } from "@/lib/time";
 import type { BookingStatus, BookingView, StudentStanding } from "@/lib/types";
-import { buildNudgeMailtoUrl, buildNudgeWhatsAppUrl } from "@/lib/whatsapp";
+import { buildFacultyRequestUrl, buildNudgeMailtoUrl, buildNudgeWhatsAppUrl } from "@/lib/whatsapp";
 
 const STEPS = ["Requested", "Approved", "Key out", "Returned"] as const;
 
@@ -48,7 +49,9 @@ function statusWord(status: BookingStatus): string {
   }
 }
 
-export default function MyBookingsPage() {
+function MyBookingsInner() {
+  const params = useSearchParams();
+  const focusId = params.get("focus");
   const { user, notify, refreshKey } = useSession();
   const [bookings, setBookings] = useState<BookingView[]>([]);
   const [standing, setStanding] = useState<StudentStanding | null>(null);
@@ -105,6 +108,25 @@ export default function MyBookingsPage() {
     window.open(url, "_blank", "noopener,noreferrer");
     notify("Reminder link opened");
     void loadData();
+  }
+
+  async function handleCopyLink(booking: BookingView) {
+    const url = buildFacultyRequestUrl(booking.id);
+    try {
+      await navigator.clipboard.writeText(url);
+    } catch {
+      const ta = document.createElement("textarea");
+      ta.value = url;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      document.execCommand("copy");
+      document.body.removeChild(ta);
+    }
+    await fetch(`/api/bookings/${booking.id}/nudge`, { method: "POST" }).catch(() => {});
+    notify("Link copied");
   }
 
   return (
@@ -196,7 +218,9 @@ export default function MyBookingsPage() {
             return (
               <article
                 key={b.id}
-                className="bg-sheet border-2 border-board p-6 space-y-4 w-full max-w-[420px]"
+                className={`bg-sheet border-2 border-board p-6 space-y-4 w-full max-w-[420px] ${
+                  focusId === b.id ? "outline outline-2 outline-brass outline-offset-2" : ""
+                }`}
               >
                 {/* Pass header: 56px room number (the one bold element) */}
                 <div className="flex items-start justify-between gap-3">
@@ -293,24 +317,46 @@ export default function MyBookingsPage() {
                       <button
                         type="button"
                         onClick={() => void handleNudge(b, "wa")}
-                        className="min-h-[44px] px-3.5 rounded border border-board bg-paper text-board text-[15px] font-medium cursor-pointer"
+                        className="min-h-[44px] px-3.5 radius border border-board bg-paper text-board text-[15px] font-medium cursor-pointer"
                       >
                         Nudge on WhatsApp
                       </button>
                       <button
                         type="button"
                         onClick={() => void handleNudge(b, "mail")}
-                        className="min-h-[44px] px-3.5 rounded border border-line bg-sheet text-board text-[15px] font-medium cursor-pointer"
+                        className="min-h-[44px] px-3.5 radius border border-line bg-sheet text-board text-[15px] font-medium cursor-pointer"
                       >
                         Nudge by email
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyLink(b)}
+                        className="min-h-[44px] px-3.5 radius border border-line bg-sheet text-board text-[15px] font-medium cursor-pointer"
+                      >
+                        Copy link
                       </button>
                     </div>
                   </div>
                 )}
 
-                {b.decisionReason && b.status !== "confirmed" && !linkedStrike && (
-                  <p className="text-[15px] text-board/80">Note: {b.decisionReason}</p>
+                {b.decisionReason && (b.status === "displaced" || b.decisionReason.startsWith("Moved from ")) && (
+                  <p
+                    className={`border p-3 text-[15px] ${
+                      b.status === "displaced" ? "border-alert text-alert" : "border-brass text-board bg-paper/60"
+                    }`}
+                  >
+                    <strong>{b.status === "displaced" ? "Admin override: " : "Room moved: "}</strong>
+                    {b.decisionReason}
+                  </p>
                 )}
+
+                {b.decisionReason &&
+                  b.status !== "confirmed" &&
+                  b.status !== "displaced" &&
+                  !b.decisionReason.startsWith("Moved from ") &&
+                  !linkedStrike && (
+                    <p className="text-[15px] text-board/80">Note: {b.decisionReason}</p>
+                  )}
 
                 {b.roomCondition && (
                   <p className="text-[15px] text-board/80">
@@ -365,5 +411,13 @@ export default function MyBookingsPage() {
         </div>
       )}
     </div>
+  );
+}
+
+export default function MyBookingsPage() {
+  return (
+    <Suspense fallback={<p className="py-6 text-[15px] text-board/75">Loading bookings...</p>}>
+      <MyBookingsInner />
+    </Suspense>
   );
 }

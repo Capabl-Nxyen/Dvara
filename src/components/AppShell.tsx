@@ -60,7 +60,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<SessionUser | null>(null);
   const [availableRoles, setAvailableRoles] = useState<SessionUser[]>([]);
   const [demoMode, setDemoMode] = useState(false);
-  const [navCounts, setNavCounts] = useState<NavCounts>({ requests: 0, bookings: 0, desk: 0 });
+  const [navCounts, setNavCounts] = useState<NavCounts>({ requests: 0, bookings: 0, desk: 0, notices: 0 });
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [toast, setToast] = useState<{ message: string; tone: "board" | "alert" } | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
@@ -254,6 +254,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     { href: "/bookings", label: "My bookings", count: navCounts.bookings },
     { href: "/requests", label: "Requests", count: navCounts.requests },
     { href: "/desk", label: "Desk", count: navCounts.desk },
+    { href: "/notices", label: "Notices", count: navCounts.notices },
     { href: "/admin", label: "Admin", count: 0 },
   ];
 
