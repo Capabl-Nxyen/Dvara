@@ -25,8 +25,9 @@ export function evaluateStrikes(
     return { activeCount: active.length, suspendedUntil: null, isSuspended: false };
   }
 
-  // Suspension runs 7 days from the strike that tripped the threshold (3rd newest)
-  const triggerMs = new Date(active[STRIKE_LIMIT - 1].createdAt).getTime();
+  // Suspension runs 7 days from the latest strike that brought the 30-day count to 3+
+  // (active is sorted newest-first, so active[0] is the triggering 3rd/latest strike).
+  const triggerMs = new Date(active[0].createdAt).getTime();
   const suspendedUntilMs = triggerMs + SUSPENSION_DAYS * 24 * 60 * 60_000;
   const isSuspended = suspendedUntilMs > nowMs;
 

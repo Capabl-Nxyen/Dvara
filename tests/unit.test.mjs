@@ -157,7 +157,8 @@ describe("Strike guardrails", () => {
     );
     assert.equal(res.activeCount, 3);
     assert.equal(res.isSuspended, true);
-    assert.equal(res.suspendedUntil, new Date(now - 5 * day + 7 * day).toISOString());
+    // Latest (3rd) strike was at now - 2d -> lifts at now + 5d (7 full days after the 3rd strike)
+    assert.equal(res.suspendedUntil, new Date(now - 2 * day + 7 * day).toISOString());
   });
 
   it("ignores cleared strikes and strikes older than 30 days", () => {

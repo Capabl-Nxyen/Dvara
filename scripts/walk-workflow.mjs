@@ -447,6 +447,13 @@ async function main() {
        ($1, 'Walkthrough strike 3', now() - interval '1 day')`,
     [student.user.id]
   );
+  const threeStrikes = await pool.query(
+    `SELECT reason, created_at FROM strikes WHERE user_id = $1 AND cleared_at IS NULL ORDER BY created_at ASC`,
+    [student.user.id]
+  );
+  console.log("\n--- 10 (setup). 3 active strike timestamps ---");
+  console.log(JSON.stringify(threeStrikes.rows, null, 2));
+
   const blockedByStrikes = await http(
     "POST",
     "/api/bookings",
@@ -465,7 +472,12 @@ async function main() {
   show("10a. 3 strikes -> request refused with lift date", blockedByStrikes);
   assert.equal(blockedByStrikes.status, 403);
   assert.equal(blockedByStrikes.data.code, "STRIKE_SUSPENDED");
-  assert.match(blockedByStrikes.data.error, /until \d+ [A-Za-z]+/i);
+  const expectedLift = new Intl.DateTimeFormat("en-IN", {
+    timeZone: "Asia/Kolkata",
+    day: "numeric",
+    month: "short",
+  }).format(new Date(new Date(threeStrikes.rows[threeStrikes.rows.length - 1].created_at).getTime() + 7 * 86_400_000));
+  assert.ok(blockedByStrikes.data.error.includes(`until ${expectedLift}`), `Expected lift date ${expectedLift} in: ${blockedByStrikes.data.error}`);
 
   const strikeRow = await pool.query(
     `SELECT id FROM strikes WHERE user_id = $1 AND cleared_at IS NULL ORDER BY created_at DESC LIMIT 1`,
