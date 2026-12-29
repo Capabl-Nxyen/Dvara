@@ -309,6 +309,22 @@ export default function MyBookingsPage() {
                   </p>
                 )}
 
+                {(() => {
+                  const linkedStrike = standing?.strikes.find((s) => s.bookingId === b.id);
+                  if (!linkedStrike) return null;
+                  return (
+                    <p className="border border-alert text-alert p-3 text-[15px]">
+                      <strong>
+                        {linkedStrike.clearedAt ? "Strike cleared: " : "Strike issued: "}
+                      </strong>
+                      {linkedStrike.reason}
+                      {linkedStrike.clearedAt && linkedStrike.clearReason
+                        ? ` (cleared: ${linkedStrike.clearReason})`
+                        : ""}
+                    </p>
+                  );
+                })()}
+
                 {/* Footer actions */}
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-line">
                   <span className="text-[13px] text-board/75 tabular">

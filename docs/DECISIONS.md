@@ -45,3 +45,12 @@ Six concrete engineering decisions behind the lecture-hall booking register, eac
 - **Decision:** Previously, requests starting within 2 hours were rejected with HTTP `400` because `min(now + 24h, start - 2h)` expired immediately — making the pre-filled "next free hour" chip dead on arrival. Approval expiry now uses `min(start, max(requested + 30 min, min(requested + 24 h, start - 2 h)))`: far-future bookings cap at 24 h, medium-term bookings expire 2 h before start, 1 h-out bookings get a 30 min review window, and 20 min-out bookings expire at start time.
 - **Trade-off:** Short-notice clubs can actually request an upcoming empty room without a dead-end error, while still preventing stale holds from blocking past the slot start. Downside: faculty has a narrow 20–30 min window to catch urgent requests via a nudge link.
 - **What breaks first at 10×:** Urgent requests close to start time generate bursty faculty nudge messages. First fix: add a dedicated "Urgent (< 2 h)" filter or escalation to the Room Office Admin when faculty cannot respond in time.
+
+## Strike Rules (Every Event That Issues a Strike)
+
+Exactly three events insert a row into `strikes`:
+1. **No-show:** Approved booking whose key is not collected within 20 min of start (`runLazyExpiryInTx` → `key.no_show`).
+2. **Not cleaned:** Key returned to Security Desk with room condition `not_cleaned` (`returnKey`).
+3. **Damaged:** Key returned to Security Desk with room condition `damaged` (`returnKey`).
+
+Normal `fine` returns, cancellations, faculty rejections, approval expiries, maintenance displacements, and wrong-code lockouts do **not** issue strikes. Three uncleared strikes within 30 days pause new requests for **7 days from the 3rd (latest) active strike**. Admin can clear any strike with a mandatory reason (audit-logged).
