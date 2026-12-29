@@ -13,6 +13,13 @@ import {
   canTransition,
   isBlockingStatus,
 } from "../src/lib/state-machine.ts";
+import {
+  buildNoticePayload,
+  containsKeyCode,
+  formatNoticeText,
+  noticeTargetPath,
+  sanitizeNoticeText,
+} from "../src/lib/notice-templates.ts";
 
 describe("Cost estimator (pure)", () => {
   it("charges 0 on working day before 5 pm IST", () => {
@@ -55,8 +62,8 @@ describe("Cost estimator (pure)", () => {
 });
 
 describe("State machine", () => {
-  it("contains only the 9 exact allowed moves", () => {
-    assert.equal(ALLOWED_TRANSITIONS.length, 9);
+  it("contains only the 10 exact allowed moves", () => {
+    assert.equal(ALLOWED_TRANSITIONS.length, 10);
   });
 
   it("allows valid actor transitions", () => {
@@ -64,6 +71,7 @@ describe("State machine", () => {
     assert.equal(canTransition("held", "rejected", "faculty").allowed, true);
     assert.equal(canTransition("held", "expired", "system").allowed, true);
     assert.equal(canTransition("held", "cancelled", "student").allowed, true);
+    assert.equal(canTransition("held", "displaced", "admin").allowed, true);
     assert.equal(canTransition("confirmed", "key_out", "security").allowed, true);
     assert.equal(canTransition("confirmed", "no_show", "system").allowed, true);
     assert.equal(canTransition("confirmed", "cancelled", "student").allowed, true);
@@ -74,6 +82,8 @@ describe("State machine", () => {
   it("blocks unauthorized roles and illegal transitions", () => {
     assert.equal(canTransition("held", "confirmed", "student").allowed, false);
     assert.equal(canTransition("held", "key_out", "security").allowed, false);
+    assert.equal(canTransition("held", "displaced", "student").allowed, false);
+    assert.equal(canTransition("held", "displaced", "faculty").allowed, false);
     assert.equal(canTransition("returned", "key_out", "admin").allowed, false);
     assert.equal(canTransition("confirmed", "displaced", "faculty").allowed, false);
   });
@@ -174,5 +184,48 @@ describe("Strike guardrails", () => {
     );
     assert.equal(res.activeCount, 1);
     assert.equal(res.isSuspended, false);
+  });
+});
+
+describe("Notice safety & payload formatting", () => {
+  it("never puts a 6-digit key code in any notice text", () => {
+    const kinds = [
+      "request_made",
+      "approved",
+      "rejected",
+      "expired",
+      "released",
+      "moved",
+      "strike_added",
+      "key_overdue",
+    ];
+    for (const kind of kinds) {
+      const text = formatNoticeText(kind, {
+        roomName: "LH-3",
+        newRoomName: "LH-5",
+        when: "6:00–7:00 pm",
+        purpose: "Club briefing",
+        reason: "Projector fault",
+        studentName: "Aarav",
+      });
+      assert.equal(containsKeyCode(text), false, `Notice "${kind}" leaked a 6-digit code: ${text}`);
+    }
+    const sanitized = sanitizeNoticeText("Key code 482715 should never appear");
+    assert.equal(containsKeyCode(sanitized), false);
+    assert.ok(sanitized.includes("[redacted]"));
+  });
+
+  it("includes both text and content fields for Slack/Discord webhooks", () => {
+    const payload = buildNoticePayload({
+      id: "n-1",
+      kind: "approved",
+      bookingId: "b-1",
+      text: "Approved: LH-3 (6:00–7:00 pm). Code 912345 redacted.",
+      createdAt: "2027-01-10T10:00:00.000Z",
+    });
+    assert.equal(payload.text, payload.content);
+    assert.equal(containsKeyCode(payload.text), false);
+    assert.equal(noticeTargetPath("request_made", "b-1"), "/requests?focus=b-1");
+    assert.equal(noticeTargetPath("moved", "b-1"), "/bookings?focus=b-1");
   });
 });

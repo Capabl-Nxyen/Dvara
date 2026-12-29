@@ -527,9 +527,42 @@ async function main() {
   assert.match(ics.data, /DTSTART:\d{8}T\d{6}Z/);
   assert.match(ics.data, /TRIGGER:-PT30M/);
 
+  // 12. Admin override: Move booking to another room (key code unchanged) + Release booking
+  const ovId = allowedAgain.data.booking.id;
+  const ovApprove = await http("POST", `/api/bookings/${ovId}/decision`, { decision: "approve" }, faculty.cookie);
+  const ovCode = ovApprove.data.booking.keyCode;
+  const moved = await http(
+    "POST",
+    `/api/admin/bookings/${ovId}/move`,
+    { targetRoomId: lh3.id, reason: "Exam seating setup in LH-2" },
+    admin.cookie
+  );
+  show("12a. Admin moves booking to LH-3 (key code unchanged)", moved, (d) => ({
+    roomName: d.booking?.roomName,
+    status: d.booking?.status,
+    keyCodeUnchanged: d.booking?.keyCode === ovCode,
+    decisionReason: d.booking?.decisionReason,
+  }));
+  assert.equal(moved.status, 200);
+  assert.equal(moved.data.booking.roomName, "LH-3");
+  assert.equal(moved.data.booking.keyCode, ovCode);
+
+  const released = await http(
+    "POST",
+    `/api/admin/bookings/${ovId}/release`,
+    { reason: "Urgent faculty senate meet" },
+    admin.cookie
+  );
+  show("12b. Admin releases booking -> displaced", released, (d) => ({
+    status: d.booking?.status,
+    decisionReason: d.booking?.decisionReason,
+  }));
+  assert.equal(released.status, 200);
+  assert.equal(released.data.booking.status, "displaced");
+
   // Clean reset at end
   await http("POST", "/api/admin/reset-demo", undefined, admin.cookie);
-  console.log("\nALL 11 WORKFLOW CHECKS PASSED.");
+  console.log("\nALL 12 WORKFLOW CHECKS PASSED.");
 }
 
 main()
