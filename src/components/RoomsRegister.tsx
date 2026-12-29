@@ -78,7 +78,7 @@ export function RoomsRegister({ initialDateIst }: { initialDateIst: string }) {
 
       {/* 7-day date strip */}
       <div
-        className="flex gap-2 overflow-x-auto pb-1 -mx-4 px-4"
+        className="flex gap-1.5 sm:gap-2 overflow-x-auto pb-1"
         role="tablist"
         aria-label="Choose date"
       >

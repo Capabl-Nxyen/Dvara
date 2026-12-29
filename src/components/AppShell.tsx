@@ -139,7 +139,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       {/* Primary quiet navigation */}
       <header className="border-b border-line bg-paper">
-        <div className="max-w-3xl mx-auto px-4 flex items-center gap-1 overflow-x-auto">
+        <div className="max-w-3xl mx-auto px-2 sm:px-4 flex items-center justify-between sm:justify-start sm:gap-2 overflow-x-auto">
           {NAV_ITEMS.map((item) => {
             const active =
               item.href === "/" ? pathname === "/" : pathname.startsWith(item.href);
@@ -147,7 +147,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <Link
                 key={item.href}
                 href={item.href}
-                className={`min-h-[48px] px-3 flex items-center shrink-0 text-[15px] border-b-2 transition-colors ${
+                className={`min-h-[48px] px-2 sm:px-3 flex items-center shrink-0 text-[13px] sm:text-[15px] border-b-2 transition-colors ${
                   active
                     ? "border-board text-board font-semibold"
                     : "border-transparent text-board/70 hover:text-board"
