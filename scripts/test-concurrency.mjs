@@ -59,6 +59,32 @@ async function main() {
   const lh5 = rooms.find((r) => r.slug === "lh-5") ?? rooms[1];
   const lh6 = rooms.find((r) => r.slug === "lh-6") ?? rooms[2];
 
+  // 0. Idempotency replay proof: retrying create request with same idempotencyKey
+  //    never creates 2 bookings and never turns a success into 409.
+  const idemDate = futureIstDate(11);
+  const idemKey = `idem-proof-${Date.now()}`;
+  const idemPayload = {
+    roomId: lh3.id,
+    startsAt: `${idemDate}T16:00:00+05:30`,
+    endsAt: `${idemDate}T17:00:00+05:30`,
+    rollNo: "CS23BTECH1101",
+    department: "Computer Science",
+    purpose: "Idempotency replay proof",
+    facultyId: faculty.id,
+    avNeeded: false,
+    idempotencyKey: idemKey,
+  };
+  const idemFirst = await req("POST", "/api/bookings", idemPayload, studentCookie);
+  const idemSecond = await req("POST", "/api/bookings", idemPayload, studentCookie);
+  if (idemFirst.status !== 201 || idemSecond.status !== 200) {
+    throw new Error(`Expected idempotency 201 -> 200, got ${idemFirst.status} -> ${idemSecond.status}`);
+  }
+  if (idemFirst.body.booking.id !== idemSecond.body.booking.id || !idemSecond.body.idempotentReplay) {
+    throw new Error("Idempotency replay returned a different booking id or missing idempotentReplay flag");
+  }
+  console.log("PASS: Idempotency replay (same idempotencyKey) -> 201 then 200 with same booking id");
+  await req("POST", `/api/bookings/${idemFirst.body.booking.id}/transition`, { targetStatus: "cancelled" }, studentCookie);
+
   // 1. Quota race: demo student starts with 0 open held requests in the new relative seed.
   //    Create 1 open request first, then fire 2 parallel requests -> must yield 1x201 + 1x409 (QUOTA_EXCEEDED).
   const qDate = futureIstDate(12);

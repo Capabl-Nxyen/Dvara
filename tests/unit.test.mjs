@@ -20,6 +20,7 @@ import {
   noticeTargetPath,
   sanitizeNoticeText,
 } from "../src/lib/notice-templates.ts";
+import { isRetryableReadQuery } from "../src/lib/db.ts";
 
 describe("Cost estimator (pure)", () => {
   it("charges 0 on working day before 5 pm IST", () => {
@@ -227,5 +228,17 @@ describe("Notice safety & payload formatting", () => {
     assert.equal(containsKeyCode(payload.text), false);
     assert.equal(noticeTargetPath("request_made", "b-1"), "/requests?focus=b-1");
     assert.equal(noticeTargetPath("moved", "b-1"), "/bookings?focus=b-1");
+  });
+});
+
+describe("Transient DB retry safety", () => {
+  it("retries only pure SELECT/WITH reads and never mutating SQL", () => {
+    assert.equal(isRetryableReadQuery("SELECT * FROM resources"), true);
+    assert.equal(isRetryableReadQuery("  select id from bookings where id = $1"), true);
+    assert.equal(isRetryableReadQuery("WITH x AS (SELECT 1) SELECT * FROM x"), true);
+    assert.equal(isRetryableReadQuery("INSERT INTO bookings (purpose) VALUES ('x')"), false);
+    assert.equal(isRetryableReadQuery("UPDATE notices SET sent_at = now() WHERE id = $1"), false);
+    assert.equal(isRetryableReadQuery("DELETE FROM bookings"), false);
+    assert.equal(isRetryableReadQuery("WITH d AS (DELETE FROM bookings RETURNING id) SELECT * FROM d"), false);
   });
 });

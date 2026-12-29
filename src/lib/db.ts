@@ -51,6 +51,10 @@ export function isTransientPgError(err: unknown): boolean {
   );
 }
 
+export function isRetryableReadQuery(sql: string): boolean {
+  return /^\s*(SELECT|WITH)\b/i.test(sql) && !/\b(INSERT|UPDATE|DELETE|TRUNCATE|DROP|ALTER)\b/i.test(sql);
+}
+
 export async function query<T extends QueryResultRow = QueryResultRow>(
   text: string,
   params?: unknown[]
@@ -58,7 +62,7 @@ export async function query<T extends QueryResultRow = QueryResultRow>(
   try {
     return await getPool().query<T>(text, params);
   } catch (err) {
-    if (isTransientPgError(err)) {
+    if (isRetryableReadQuery(text) && isTransientPgError(err)) {
       return await getPool().query<T>(text, params);
     }
     throw err;
