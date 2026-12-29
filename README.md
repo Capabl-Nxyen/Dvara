@@ -131,7 +131,12 @@ BASE_URL=http://localhost:3005 node scripts/walk-workflow.mjs
 - **Atkinson Hyperlegible Next** font by Braille Institute (SIL Open Font License 1.1)
 
 ### AI Tools Used
-- **Google Antigravity (Gemini Helium)** — generated and refined the application code, PostgreSQL schema, API routes, mobile-first and laptop UI, unit/integration test scripts, and documentation drafts.
-- **Claude** — used for planning and review prompts.
+- **Google Antigravity (Gemini Helium)** — wrote and updated the application code, PostgreSQL schema (`btree_gist` exclusion constraint, `notices` outbox), API routes, mobile-first and laptop UI, unit/integration/walkthrough test scripts, and documentation.
+- **Claude** — used for planning prompts and task breakdowns.
 
-All database invariants, concurrency guarantees, and workflow rules are enforced deterministically in PostgreSQL/TypeScript and verified via automated unit tests, live concurrency tests, and the 11-step HTTP walkthrough.
+### How Changes Were Checked
+Every change was verified using automated checks rather than manual code audits:
+- **Unit tests** (`npx tsx --test tests/unit.test.mjs`) — cost estimator, state machine (10 allowed moves), key windows, short-notice hold expiry, strike guardrails, and notice key-code redaction / webhook payload shape.
+- **HTTP end-to-end walkthrough** (`scripts/walk-workflow.mjs`) — logs in as each role against a live server and verifies request, faculty isolation, approval, key handover, dirty return strike, 5-wrong-code lockout + reissue, rejection, expiry, overdue warning, 3-strike suspension + clear, `.ics` export, and admin room move / release.
+- **Concurrency & guardrail tests** (`scripts/test-concurrency.mjs` and `scripts/test-overrides-notices.mjs`) — 8-way overlap race (`1×201 + 7×409`), 2-way quota race (`1×201 + 1×409`), 2-way parallel room-move race (`1×200 + 1×409`), RBAC `403` checks, rolled-back `23P01` leaving zero notices, failing webhook resilience, and zero 6-digit codes in notices.
+- **Lighthouse mobile audits** — verified `/` (`a11y 100 · seo 100`), `/bookings` (`a11y 100 · seo 100`), `/desk` (`a11y 100 · seo 100`), and `/room/LH-3` (`perf 100 · a11y 100 · seo 100`).
