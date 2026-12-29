@@ -59,31 +59,73 @@ async function main() {
   const lh5 = rooms.find((r) => r.slug === "lh-5") ?? rooms[1];
   const lh6 = rooms.find((r) => r.slug === "lh-6") ?? rooms[2];
 
-  // 0. Idempotency replay proof: retrying create request with same idempotencyKey
-  //    never creates 2 bookings and never turns a success into 409.
+  // 0. Concurrent idempotency proof: 8 parallel requests sharing one idempotencyKey
+  //    must return 1x201 + 7x200, ONE booking id, 0x409, 0x500.
   const idemDate = futureIstDate(11);
-  const idemKey = `idem-proof-${Date.now()}`;
+  const idemKey = `idem-8way-${Date.now()}`;
   const idemPayload = {
     roomId: lh3.id,
     startsAt: `${idemDate}T16:00:00+05:30`,
     endsAt: `${idemDate}T17:00:00+05:30`,
     rollNo: "CS23BTECH1101",
     department: "Computer Science",
-    purpose: "Idempotency replay proof",
+    purpose: "Idempotency 8-way concurrent proof",
     facultyId: faculty.id,
     avNeeded: false,
     idempotencyKey: idemKey,
   };
-  const idemFirst = await req("POST", "/api/bookings", idemPayload, studentCookie);
-  const idemSecond = await req("POST", "/api/bookings", idemPayload, studentCookie);
-  if (idemFirst.status !== 201 || idemSecond.status !== 200) {
-    throw new Error(`Expected idempotency 201 -> 200, got ${idemFirst.status} -> ${idemSecond.status}`);
+  const idemWave1 = await Promise.all(
+    Array.from({ length: 8 }, () => req("POST", "/api/bookings", idemPayload, studentCookie))
+  );
+  const w1Created = idemWave1.filter((r) => r.status === 201);
+  const w1Replayed = idemWave1.filter((r) => r.status === 200);
+  const w1Ids = new Set(idemWave1.map((r) => r.body?.booking?.id).filter(Boolean));
+  if (w1Created.length !== 1 || w1Replayed.length !== 7 || w1Ids.size !== 1) {
+    throw new Error(
+      `8-way idempotency failed: created=${w1Created.length} replayed=${w1Replayed.length} uniqueIds=${w1Ids.size} statuses=${idemWave1.map((r) => r.status).join(",")}`
+    );
   }
-  if (idemFirst.body.booking.id !== idemSecond.body.booking.id || !idemSecond.body.idempotentReplay) {
-    throw new Error("Idempotency replay returned a different booking id or missing idempotentReplay flag");
+  const w1BookingId = w1Created[0].body.booking.id;
+  console.log("PASS: 8-way parallel idempotency (below quota) -> 1x201 + 7x200, 1 booking id, 0x409, 0x500");
+
+  // 0b. Reuse same key with different room/time -> 409 IDEMPOTENCY_KEY_REUSED
+  const mismatchRes = await req(
+    "POST",
+    "/api/bookings",
+    { ...idemPayload, roomId: lh5.id },
+    studentCookie
+  );
+  if (mismatchRes.status !== 409 || mismatchRes.body?.code !== "IDEMPOTENCY_KEY_REUSED") {
+    throw new Error(`Expected 409 IDEMPOTENCY_KEY_REUSED, got ${mismatchRes.status} ${JSON.stringify(mismatchRes.body)}`);
   }
-  console.log("PASS: Idempotency replay (same idempotencyKey) -> 201 then 200 with same booking id");
-  await req("POST", `/api/bookings/${idemFirst.body.booking.id}/transition`, { targetStatus: "cancelled" }, studentCookie);
+  console.log("PASS: Reusing idempotencyKey with different room -> 409 IDEMPOTENCY_KEY_REUSED");
+
+  // 0c. 8-way parallel idempotency AT quota boundary (open=1, limit=2) -> STILL 1x201 + 7x200, 0x409, 0x500
+  const idemKeyQuota = `idem-8way-quota-${Date.now()}`;
+  const idemPayloadQuota = {
+    ...idemPayload,
+    roomId: lh5.id,
+    startsAt: `${idemDate}T18:00:00+05:30`,
+    endsAt: `${idemDate}T19:00:00+05:30`,
+    purpose: "Idempotency 8-way at quota boundary",
+    idempotencyKey: idemKeyQuota,
+  };
+  const idemWave2 = await Promise.all(
+    Array.from({ length: 8 }, () => req("POST", "/api/bookings", idemPayloadQuota, studentCookie))
+  );
+  const w2Created = idemWave2.filter((r) => r.status === 201);
+  const w2Replayed = idemWave2.filter((r) => r.status === 200);
+  const w2Ids = new Set(idemWave2.map((r) => r.body?.booking?.id).filter(Boolean));
+  if (w2Created.length !== 1 || w2Replayed.length !== 7 || w2Ids.size !== 1) {
+    throw new Error(
+      `8-way idempotency at quota boundary failed: created=${w2Created.length} replayed=${w2Replayed.length} uniqueIds=${w2Ids.size} statuses=${idemWave2.map((r) => r.status).join(",")}`
+    );
+  }
+  console.log("PASS: 8-way parallel idempotency (1 below quota) -> 1x201 + 7x200, 1 booking id, 0x409, 0x500");
+
+  // Clean up both idempotency bookings so quota tests start at 0 open requests
+  await req("POST", `/api/bookings/${w1BookingId}/transition`, { targetStatus: "cancelled" }, studentCookie);
+  await req("POST", `/api/bookings/${w2Created[0].body.booking.id}/transition`, { targetStatus: "cancelled" }, studentCookie);
 
   // 1. Quota race: demo student starts with 0 open held requests in the new relative seed.
   //    Create 1 open request first, then fire 2 parallel requests -> must yield 1x201 + 1x409 (QUOTA_EXCEEDED).

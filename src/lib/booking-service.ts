@@ -1089,20 +1089,59 @@ export interface CreateRoomRequestInput {
   idempotencyKey?: string;
 }
 
+async function resolveIdempotentBooking(
+  idempotencyKey: string,
+  actor: SessionUser,
+  input: CreateRoomRequestInput,
+  client?: PoolClient
+): Promise<{ booking: BookingView; idempotentReplay: true } | null> {
+  const exec = client ? client.query.bind(client) : query;
+  const res = await exec<{
+    id: string;
+    user_id: string;
+    resource_id: string;
+    starts_at: string;
+    ends_at: string;
+  }>(
+    `SELECT b.id, b.user_id, a.resource_id, b.starts_at, b.ends_at
+     FROM bookings b
+     JOIN booking_allocations a ON a.booking_id = b.id
+     WHERE b.idempotency_key = $1
+     LIMIT 1`,
+    [idempotencyKey]
+  );
+  const row = res.rows[0];
+  if (!row) return null;
+
+  if (row.user_id !== actor.id) {
+    throw new SlotLockError(409, {
+      error: "This idempotency key is already used by another account.",
+      code: "IDEMPOTENCY_KEY_REUSED",
+    });
+  }
+  const sameRoom = row.resource_id === input.roomId;
+  const sameStart = new Date(row.starts_at).getTime() === new Date(input.startsAt).getTime();
+  const sameEnd = new Date(row.ends_at).getTime() === new Date(input.endsAt).getTime();
+  if (!sameRoom || !sameStart || !sameEnd) {
+    throw new SlotLockError(409, {
+      error: "This idempotency key was already used for a different room or time.",
+      code: "IDEMPOTENCY_KEY_REUSED",
+    });
+  }
+
+  const booking = await getBookingById(row.id, client);
+  if (!booking) return null;
+  return { booking, idempotentReplay: true };
+}
+
 export async function createRoomRequest(
   actor: SessionUser,
   input: CreateRoomRequestInput
 ): Promise<{ booking: BookingView; idempotentReplay: boolean }> {
-  // Fast idempotency check
+  // Fast pre-transaction idempotency check
   if (input.idempotencyKey) {
-    const existing = await query<{ id: string }>(
-      `SELECT id FROM bookings WHERE idempotency_key = $1`,
-      [input.idempotencyKey]
-    );
-    if (existing.rows[0]) {
-      const booking = await getBookingById(existing.rows[0].id);
-      if (booking) return { booking, idempotentReplay: true };
-    }
+    const replay = await resolveIdempotentBooking(input.idempotencyKey, actor, input);
+    if (replay) return replay;
   }
 
   // Allow short-notice requests (hold expiry clamps to min(start, max(now+30m, min(now+24h, start-2h))))
@@ -1117,11 +1156,17 @@ export async function createRoomRequest(
 
   const runAttempt = () =>
     withTransaction(async (client) => {
-      // 1. Lock the requesting user's row FIRST (serializes quota check across parallel requests)
+      // 1. Lock the requesting user's row FIRST (serializes quota check & concurrent idempotency replays)
       await client.query(`SELECT id FROM users WHERE id = $1 FOR UPDATE`, [actor.id]);
 
-      // 2. Acquire sorted advisory transaction lock on roomId
+      // 2. Acquire advisory transaction lock on roomId
       await client.query(`SELECT pg_advisory_xact_lock(hashtext($1::text))`, [input.roomId]);
+
+      // 2b. Re-check idempotency key INSIDE the locked transaction (before quota check and INSERT)
+      if (input.idempotencyKey) {
+        const replay = await resolveIdempotentBooking(input.idempotencyKey, actor, input, client);
+        if (replay) return replay;
+      }
 
       // 3. Lazy sweep stale holds and no-show keys inside the transaction
       await runLazyExpiryInTx(client);
@@ -1271,14 +1316,8 @@ export async function createRoomRequest(
     if (err instanceof SlotLockError) throw err;
 
     if (isPgUniqueViolation(err) && input.idempotencyKey) {
-      const existing = await query<{ id: string }>(
-        `SELECT id FROM bookings WHERE idempotency_key = $1`,
-        [input.idempotencyKey]
-      );
-      if (existing.rows[0]) {
-        const booking = await getBookingById(existing.rows[0].id);
-        if (booking) return { booking, idempotentReplay: true };
-      }
+      const replay = await resolveIdempotentBooking(input.idempotencyKey, actor, input);
+      if (replay) return replay;
     }
 
     if (isPgExclusionViolation(err)) {

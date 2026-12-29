@@ -238,7 +238,8 @@ export interface ConflictPayload {
     | "KEY_CODE_LOCKED"
     | "KEY_WINDOW_CLOSED"
     | "ROOM_OFFLINE"
-    | "AV_UNAVAILABLE";
+    | "AV_UNAVAILABLE"
+    | "IDEMPOTENCY_KEY_REUSED";
   sqlstate?: string;
   alternatives?: ConflictAlternative[];
   displacedBookings?: Array<{
