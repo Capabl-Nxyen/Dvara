@@ -1,0 +1,219 @@
+"use client";
+
+import { Suspense, useCallback, useEffect, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { useSession } from "@/components/AppShell";
+import { formatIstDateLabel, formatIstRange12, formatTimeRemaining, todayIstDate } from "@/lib/time";
+import type { BookingView } from "@/lib/types";
+import { REJECT_REASONS } from "@/lib/validation";
+
+function RequestsInboxInner() {
+  const params = useSearchParams();
+  const focusId = params.get("focus");
+  const { user, switchRole, notify, refreshKey } = useSession();
+
+  const [requests, setRequests] = useState<BookingView[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [rejectingId, setRejectingId] = useState<string | null>(null);
+  const [selectedReason, setSelectedReason] = useState<string>(REJECT_REASONS[0]);
+  const [customReason, setCustomReason] = useState("");
+  const [busyId, setBusyId] = useState<string | null>(null);
+
+  const canReview = user?.role === "faculty" || user?.role === "admin";
+
+  const loadInbox = useCallback(async () => {
+    if (!canReview) {
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    try {
+      const res = await fetch("/api/bookings?facultyInbox=true");
+      if (!res.ok) return;
+      const data = await res.json();
+      setRequests(data.bookings ?? []);
+    } finally {
+      setLoading(false);
+    }
+  }, [canReview]);
+
+  useEffect(() => {
+    void loadInbox();
+  }, [loadInbox, refreshKey]);
+
+  async function decide(id: string, decision: "approve" | "reject", reason?: string) {
+    setBusyId(id);
+    try {
+      const res = await fetch(`/api/bookings/${id}/decision`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ decision, reason }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        notify(data.error ?? "Could not save decision.", "alert");
+        return;
+      }
+      notify(decision === "approve" ? "Request approved — key code issued" : "Request rejected");
+      setRejectingId(null);
+      setCustomReason("");
+      void loadInbox();
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  return (
+    <div className="space-y-5">
+      <div>
+        <h1 className="text-[34px] font-bold leading-tight text-board">Requests</h1>
+        <p className="text-[15px] text-board/75 mt-1">
+          {user?.role === "faculty"
+            ? `Showing pending requests naming ${user.fullName}.`
+            : user?.role === "admin"
+              ? "Admin view: all pending room requests."
+              : "Faculty approval is required before a key code is issued."}
+        </p>
+      </div>
+
+      {!canReview ? (
+        <div className="bg-sheet border border-line p-5 space-y-3">
+          <p className="text-[17px] font-semibold">Faculty login required</p>
+          <p className="text-[15px] text-board/75">
+            Switch to Faculty in charge to approve or reject requests naming you.
+          </p>
+          <button
+            type="button"
+            onClick={() => void switchRole("faculty")}
+            className="min-h-[44px] px-4 rounded bg-board text-sheet text-[15px] font-semibold cursor-pointer"
+          >
+            Switch to Faculty in charge
+          </button>
+        </div>
+      ) : loading ? (
+        <p className="py-6 text-[15px] text-board/75">Loading requests...</p>
+      ) : requests.length === 0 ? (
+        <div className="bg-sheet border border-line p-5 space-y-2">
+          <p className="text-[17px] font-semibold">No pending requests.</p>
+          <p className="text-[15px] text-board/75">
+            Requests naming you appear here when students book a classroom.
+          </p>
+        </div>
+      ) : (
+        <div className="divide-y divide-line border-t border-b border-line bg-sheet">
+          {requests.map((r) => {
+            const focused = focusId === r.id;
+            const dateStr = formatIstDateLabel(todayIstDate(new Date(r.startsAt)));
+            const isRejecting = rejectingId === r.id;
+
+            return (
+              <div
+                key={r.id}
+                className={`p-4 space-y-3 ${focused ? "border-l-4 border-l-brass bg-paper/60" : ""}`}
+              >
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <div className="space-y-0.5">
+                    <p className="text-[22px] font-bold text-board leading-tight">
+                      {r.roomName} · {r.purpose}
+                    </p>
+                    <p className="text-[15px] text-board/80 tabular">
+                      {dateStr}, {formatIstRange12(r.startsAt, r.endsAt)}
+                      {r.avNeeded ? " · AV needed" : ""}
+                    </p>
+                    <p className="text-[15px] text-board/75">
+                      {r.userName}
+                      {r.rollNo ? ` (${r.rollNo})` : ""}, {r.department}
+                    </p>
+                    {r.holdExpiresAt && (
+                      <p className="text-[13px] text-brass font-medium tabular">
+                        Expires: {formatTimeRemaining(r.holdExpiresAt)}
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                {!isRejecting ? (
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      disabled={busyId === r.id}
+                      onClick={() => void decide(r.id, "approve")}
+                      className="min-h-[44px] px-5 rounded bg-board text-sheet text-[15px] font-semibold cursor-pointer disabled:opacity-50"
+                    >
+                      Approve
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busyId === r.id}
+                      onClick={() => {
+                        setRejectingId(r.id);
+                        setSelectedReason(REJECT_REASONS[0]);
+                      }}
+                      className="min-h-[44px] px-5 rounded border border-line bg-sheet text-board text-[15px] font-semibold cursor-pointer"
+                    >
+                      Reject
+                    </button>
+                  </div>
+                ) : (
+                  <div className="border border-line bg-paper p-3 space-y-3">
+                    <p className="text-[15px] font-semibold">Choose a reason</p>
+                    <div className="flex flex-wrap gap-2">
+                      {REJECT_REASONS.map((reason) => (
+                        <button
+                          key={reason}
+                          type="button"
+                          onClick={() => setSelectedReason(reason)}
+                          className={`min-h-[44px] px-3 rounded border text-[15px] cursor-pointer ${
+                            selectedReason === reason
+                              ? "bg-board text-sheet border-board"
+                              : "bg-sheet text-board border-line"
+                          }`}
+                        >
+                          {reason}
+                        </button>
+                      ))}
+                    </div>
+                    <input
+                      type="text"
+                      value={customReason}
+                      onChange={(e) => setCustomReason(e.target.value)}
+                      placeholder="Optional note for the student"
+                      className="w-full min-h-[44px] px-3 rounded border border-line bg-sheet text-[15px]"
+                    />
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        disabled={busyId === r.id}
+                        onClick={() =>
+                          void decide(r.id, "reject", customReason.trim() || selectedReason)
+                        }
+                        className="min-h-[44px] px-4 rounded bg-alert text-sheet text-[15px] font-semibold cursor-pointer"
+                      >
+                        Confirm reject
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setRejectingId(null)}
+                        className="min-h-[44px] px-4 rounded border border-line bg-sheet text-board text-[15px] cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default function RequestsPage() {
+  return (
+    <Suspense fallback={<p className="py-6 text-[15px] text-board/75">Loading requests...</p>}>
+      <RequestsInboxInner />
+    </Suspense>
+  );
+}

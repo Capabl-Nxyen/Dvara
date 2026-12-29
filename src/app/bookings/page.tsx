@@ -1,0 +1,347 @@
+"use client";
+
+import Link from "next/link";
+import { useCallback, useEffect, useState } from "react";
+import { useSession } from "@/components/AppShell";
+import {
+  formatIstDateLabel,
+  formatIstRange12,
+  formatIstTime12,
+  formatTimeRemaining,
+  todayIstDate,
+} from "@/lib/time";
+import type { BookingStatus, BookingView, StudentStanding } from "@/lib/types";
+import { buildNudgeMailtoUrl, buildNudgeWhatsAppUrl } from "@/lib/whatsapp";
+
+const STEPS = ["Requested", "Approved", "Key out", "Returned"] as const;
+
+function activeStepIndex(status: BookingStatus): number {
+  if (status === "held") return 0;
+  if (status === "confirmed") return 1;
+  if (status === "key_out") return 2;
+  if (status === "returned") return 3;
+  return -1;
+}
+
+function statusWord(status: BookingStatus): string {
+  switch (status) {
+    case "held":
+      return "Pending";
+    case "confirmed":
+      return "Approved";
+    case "key_out":
+      return "Key out";
+    case "returned":
+      return "Returned";
+    case "rejected":
+      return "Rejected";
+    case "expired":
+      return "Expired";
+    case "no_show":
+      return "No-show";
+    case "displaced":
+      return "Displaced";
+    case "cancelled":
+      return "Cancelled";
+    case "maintenance":
+      return "Blocked";
+  }
+}
+
+export default function MyBookingsPage() {
+  const { user, notify, refreshKey } = useSession();
+  const [bookings, setBookings] = useState<BookingView[]>([]);
+  const [standing, setStanding] = useState<StudentStanding | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [busyId, setBusyId] = useState<string | null>(null);
+
+  const loadData = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [bRes, sRes] = await Promise.all([
+        fetch("/api/bookings?mine=true"),
+        fetch("/api/strikes"),
+      ]);
+      if (bRes.ok) {
+        const b = await bRes.json();
+        setBookings(b.bookings ?? []);
+      }
+      if (sRes.ok) {
+        const s = await sRes.json();
+        setStanding(s.standing ?? null);
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadData();
+  }, [loadData, refreshKey]);
+
+  async function handleCancel(bookingId: string) {
+    setBusyId(bookingId);
+    try {
+      const res = await fetch(`/api/bookings/${bookingId}/transition`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ targetStatus: "cancelled", reason: "Cancelled by student" }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        notify(data.error ?? "Could not cancel booking.", "alert");
+        return;
+      }
+      notify("Booking cancelled");
+      void loadData();
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleNudge(booking: BookingView, channel: "wa" | "mail") {
+    await fetch(`/api/bookings/${booking.id}/nudge`, { method: "POST" }).catch(() => {});
+    const url = channel === "wa" ? buildNudgeWhatsAppUrl(booking) : buildNudgeMailtoUrl(booking);
+    window.open(url, "_blank", "noopener,noreferrer");
+    notify("Reminder link opened");
+    void loadData();
+  }
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-[34px] font-bold leading-tight text-board">My bookings</h1>
+        <p className="text-[15px] text-board/75 mt-1">
+          {user ? `${user.fullName}${user.rollNo ? ` · ${user.rollNo}` : ""}` : "Your room passes"}
+        </p>
+      </div>
+
+      {/* Quota & strikes summary */}
+      {standing && (
+        <section className="border-t border-b border-line py-3 space-y-2">
+          <div className="flex flex-wrap gap-x-6 gap-y-1 text-[15px]">
+            <span>
+              Open requests:{" "}
+              <strong className="tabular">
+                {standing.openRequestCount}/{standing.maxOpenRequests}
+              </strong>
+            </span>
+            <span>
+              Strikes (30 days):{" "}
+              <strong className={`tabular ${standing.activeStrikeCount >= 3 ? "text-alert" : ""}`}>
+                {standing.activeStrikeCount}/{standing.strikeLimit}
+              </strong>
+            </span>
+          </div>
+
+          {standing.suspendedUntil && (
+            <p className="text-[15px] font-semibold text-alert">
+              New requests paused until {formatIstDateLabel(todayIstDate(new Date(standing.suspendedUntil)))} after 3 strikes in 30 days.
+            </p>
+          )}
+
+          {standing.strikes.length > 0 && (
+            <details className="text-[13px] text-board/80">
+              <summary className="min-h-[44px] inline-flex items-center cursor-pointer underline underline-offset-4">
+                View strike history ({standing.strikes.length})
+              </summary>
+              <ul className="mt-1 space-y-1.5 pl-4 list-disc">
+                {standing.strikes.map((s) => (
+                  <li key={s.id}>
+                    {s.reason}{" "}
+                    <span className="text-board/60">
+                      ({formatIstDateLabel(todayIstDate(new Date(s.createdAt)))}
+                      {s.clearedAt ? ` · Cleared: ${s.clearReason ?? "Admin review"}` : ""})
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+        </section>
+      )}
+
+      {loading ? (
+        <p className="py-8 text-[15px] text-board/75">Loading passes...</p>
+      ) : bookings.length === 0 ? (
+        <div className="border border-line bg-sheet p-6 space-y-3">
+          <p className="text-[17px] font-semibold">No room bookings yet.</p>
+          <p className="text-[15px] text-board/75">
+            Pick a classroom on the register to request a slot.
+          </p>
+          <Link
+            href="/"
+            className="inline-flex items-center justify-center min-h-[44px] px-4 rounded bg-board text-sheet text-[15px] font-semibold"
+          >
+            Browse rooms
+          </Link>
+        </div>
+      ) : (
+        <div className="space-y-5">
+          {bookings.map((b) => {
+            const stepIdx = activeStepIndex(b.status);
+            const dateStr = formatIstDateLabel(todayIstDate(new Date(b.startsAt)));
+            const isActive = b.status === "held" || b.status === "confirmed";
+
+            return (
+              <article
+                key={b.id}
+                className="bg-sheet border-2 border-board p-5 space-y-4"
+              >
+                {/* Pass header: 56px room number (the one bold element) */}
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <p className="text-[56px] font-bold leading-none tracking-tight text-board">
+                      {b.roomName}
+                    </p>
+                    <p className="text-[17px] font-medium tabular mt-2">
+                      {dateStr} · {formatIstRange12(b.startsAt, b.endsAt)}
+                    </p>
+                    <p className="text-[15px] text-board/75 mt-0.5">{b.purpose}</p>
+                  </div>
+
+                  <span
+                    className={`shrink-0 px-2.5 py-1 border text-[13px] font-semibold ${
+                      b.status === "held"
+                        ? "border-brass text-brass pattern-pending"
+                        : b.status === "confirmed" || b.status === "key_out"
+                          ? "border-board bg-board text-sheet"
+                          : b.status === "rejected" || b.status === "no_show" || b.status === "displaced"
+                            ? "border-alert text-alert bg-sheet"
+                            : "border-line text-board/75 bg-paper"
+                    }`}
+                  >
+                    {statusWord(b.status)}
+                  </span>
+                </div>
+
+                {/* Overdue key warning from previous booking */}
+                {b.overdueWarning && (
+                  <p className="border border-alert text-alert p-3 text-[15px] font-medium">
+                    {b.overdueWarning}
+                  </p>
+                )}
+
+                {b.isOverdue && (
+                  <p className="border border-alert text-alert p-3 text-[15px] font-semibold">
+                    Key return overdue. Return the key to Security Desk immediately.
+                  </p>
+                )}
+
+                {/* 4-step progress line */}
+                {stepIdx >= 0 && (
+                  <div className="grid grid-cols-4 gap-1 pt-1" aria-label="Booking progress">
+                    {STEPS.map((label, idx) => {
+                      const done = idx <= stepIdx;
+                      return (
+                        <div key={label} className="space-y-1.5">
+                          <div
+                            className={`h-1.5 w-full ${
+                              done ? (idx === 0 && b.status === "held" ? "bg-brass" : "bg-board") : "bg-line"
+                            }`}
+                          />
+                          <p
+                            className={`text-[13px] leading-tight ${
+                              done ? "font-semibold text-board" : "text-board/55"
+                            }`}
+                          >
+                            {label}
+                          </p>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {/* Key code in brass once approved */}
+                {(b.status === "confirmed" || b.status === "key_out") && b.keyCode && (
+                  <div className="border-t border-b border-line py-3 flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p className="text-[13px] text-board/75">
+                        Key code {b.keyLocked ? "(locked — ask Admin to reissue)" : ""}
+                      </p>
+                      {b.keyValidFrom && b.keyValidUntil && b.status === "confirmed" && (
+                        <p className="text-[13px] text-board/70 tabular">
+                          Valid {formatIstTime12(b.keyValidFrom)}–{formatIstTime12(b.keyValidUntil)} with ID card
+                        </p>
+                      )}
+                    </div>
+                    <p className="text-[34px] font-bold tracking-widest tabular text-brass leading-none">
+                      {b.keyCode}
+                    </p>
+                  </div>
+                )}
+
+                {/* Pending countdown + Nudge */}
+                {b.status === "held" && b.holdExpiresAt && (
+                  <div className="border-t border-line pt-3 space-y-2.5">
+                    <p className="text-[15px] text-brass font-medium tabular">
+                      Waiting for {b.facultyName ?? "faculty"} ·{" "}
+                      {formatTimeRemaining(b.holdExpiresAt)}
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void handleNudge(b, "wa")}
+                        className="min-h-[44px] px-3.5 rounded border border-board bg-paper text-board text-[15px] font-medium cursor-pointer"
+                      >
+                        Nudge on WhatsApp
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleNudge(b, "mail")}
+                        className="min-h-[44px] px-3.5 rounded border border-line bg-sheet text-board text-[15px] font-medium cursor-pointer"
+                      >
+                        Nudge by email
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {b.decisionReason && b.status !== "confirmed" && (
+                  <p className="text-[15px] text-board/80">Note: {b.decisionReason}</p>
+                )}
+
+                {b.roomCondition && (
+                  <p className="text-[15px] text-board/80">
+                    Return condition: <strong>{b.roomCondition.replace("_", " ")}</strong>
+                    {b.conditionNote ? ` — ${b.conditionNote}` : ""}
+                  </p>
+                )}
+
+                {/* Footer actions */}
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-line">
+                  <span className="text-[13px] text-board/75 tabular">
+                    Estimate: ₹{b.costEstimateInr.toLocaleString("en-IN")}
+                  </span>
+
+                  <div className="flex flex-wrap gap-2">
+                    {(b.status === "confirmed" || b.status === "key_out") && (
+                      <a
+                        href={`/api/bookings/${b.id}/ics`}
+                        download
+                        className="min-h-[44px] px-3 rounded border border-line bg-paper inline-flex items-center text-[15px] font-medium text-board"
+                      >
+                        Add to calendar
+                      </a>
+                    )}
+                    {isActive && (
+                      <button
+                        type="button"
+                        disabled={busyId === b.id}
+                        onClick={() => void handleCancel(b.id)}
+                        className="min-h-[44px] px-3 rounded border border-line bg-sheet text-[15px] font-medium text-board hover:border-alert hover:text-alert cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}

@@ -1,10 +1,18 @@
 import type { Metadata, Viewport } from "next";
+import { Atkinson_Hyperlegible_Next } from "next/font/google";
+import { AppShell } from "@/components/AppShell";
 import "./globals.css";
 
+const atkinson = Atkinson_Hyperlegible_Next({
+  subsets: ["latin"],
+  weight: ["400", "500", "600", "700"],
+  variable: "--font-atkinson",
+  display: "swap",
+});
+
 export const metadata: Metadata = {
-  title: "SlotLock — Campus Shared Resource Booking",
-  description:
-    "Concurrency-safe sports court, room, and lab equipment booking powered by PostgreSQL EXCLUDE USING gist.",
+  title: "Room register — SlotLock",
+  description: "Lecture-hall classroom booking with faculty approval and key custody.",
 };
 
 export const viewport: Viewport = {
@@ -18,9 +26,9 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en">
-      <body className="font-sans min-h-screen bg-[#f6f7f9] text-[#0f172a]">
-        {children}
+    <html lang="en" className={atkinson.variable}>
+      <body className="font-sans bg-paper text-board min-h-screen flex flex-col">
+        <AppShell>{children}</AppShell>
       </body>
     </html>
   );
