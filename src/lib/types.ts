@@ -137,21 +137,21 @@ export const ACTIVE_BOOKING_STATUSES: readonly BookingStatus[] = [
 export const DEMO_USERS: Record<UserRole, SessionUser> = {
   student: {
     id: "11111111-1111-4111-8111-111111111101",
-    email: "student@iith.ac.in",
+    email: "student@example.org",
     fullName: "Aarav Kulkarni",
     role: "student",
     department: "Computer Science",
   },
   club_rep: {
     id: "11111111-1111-4111-8111-111111111102",
-    email: "clubrep@iith.ac.in",
+    email: "clubrep@example.org",
     fullName: "Diya Nair (Club Rep)",
     role: "club_rep",
     department: "Sports & Cultural Council",
   },
   admin: {
     id: "11111111-1111-4111-8111-111111111103",
-    email: "admin@iith.ac.in",
+    email: "admin@example.org",
     fullName: "Sports Complex Admin",
     role: "admin",
     department: "SNCC Operations",

@@ -40,7 +40,7 @@ We chose **Focus Area 5: Shared Resource Booking** across three overlapping camp
 - **Timezone discipline:** All timestamps stored as UTC `TIMESTAMPTZ` and rendered in `Asia/Kolkata (+05:30)` strictly at the UI boundary.
 
 ### Core Schema Highlights
-- `users` — synthetic sample `@iith.ac.in` personas (zero real student personal data).
+- `users` — synthetic sample `@example.org` personas (zero real student personal data).
 - `resources` — sports courts, rooms, lab bays, plus pairable add-on equipment (`is_add_on`), `buffer_minutes`, and `is_operational` flags.
 - `bookings` — parent booking row (`status`, `hold_expires_at`, `purpose`, `idempotency_key`, `cancelled_reason`).
 - `booking_allocations` — per-resource allocation rows carrying the `buffer_minutes` snapshot, immutable UTC `effective_until` and `period` generated columns, and the partial `EXCLUDE USING gist` constraint `alloc_no_overlap`.

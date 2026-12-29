@@ -1,12 +1,16 @@
 -- SlotLock Sample Seed Data (100% synthetic sample personas, zero real student data)
 -- Safe to re-run: uses ON CONFLICT DO NOTHING and fixed deterministic UUIDs.
 
--- Demo users
+-- Demo users (synthetic @example.org accounts)
 INSERT INTO users (id, email, full_name, role, department) VALUES
-  ('11111111-1111-4111-8111-111111111101', 'student@iith.ac.in',  'Aarav Kulkarni',        'student',  'Computer Science'),
-  ('11111111-1111-4111-8111-111111111102', 'clubrep@iith.ac.in',  'Diya Nair (Club Rep)',  'club_rep', 'Sports & Cultural Council'),
-  ('11111111-1111-4111-8111-111111111103', 'admin@iith.ac.in',    'Sports Complex Admin',  'admin',    'SNCC Operations')
-ON CONFLICT (email) DO NOTHING;
+  ('11111111-1111-4111-8111-111111111101', 'student@example.org',  'Aarav Kulkarni',        'student',  'Computer Science'),
+  ('11111111-1111-4111-8111-111111111102', 'clubrep@example.org',  'Diya Nair (Club Rep)',  'club_rep', 'Sports & Cultural Council'),
+  ('11111111-1111-4111-8111-111111111103', 'admin@example.org',    'Sports Complex Admin',  'admin',    'SNCC Operations')
+ON CONFLICT (id) DO UPDATE SET
+  email = EXCLUDED.email,
+  full_name = EXCLUDED.full_name,
+  role = EXCLUDED.role,
+  department = EXCLUDED.department;
 
 -- Campus resources grounded in IIT Hyderabad (Kandi) facilities
 INSERT INTO resources (id, slug, name, category, location_label, description, capacity_label, buffer_minutes, max_duration_m, is_operational, status_note, is_add_on) VALUES

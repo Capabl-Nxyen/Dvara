@@ -150,9 +150,9 @@ Expected result: **1 × `201 Created`**, **7 × `409 Conflict (SQLSTATE 23P01)`*
 
 All users and bookings in `src/db/seed.sql` are **100% synthetic sample data** (zero real student personal data):
 
-- **Student:** `student@iith.ac.in` (*Aarav Kulkarni*)
-- **Club Rep:** `clubrep@iith.ac.in` (*Diya Nair*)
-- **Admin:** `admin@iith.ac.in` (*Sports Complex Admin*)
+- **Student:** `student@example.org` (*Aarav Kulkarni*)
+- **Club Rep:** `clubrep@example.org` (*Diya Nair*)
+- **Admin:** `admin@example.org` (*Sports Complex Admin*)
 
 Use the 1-click **Student / Club / Admin** toggle in the top-right header to test role-gated actions immediately.
 

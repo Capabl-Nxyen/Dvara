@@ -12,7 +12,7 @@ CREATE TABLE IF NOT EXISTS users (
   role        TEXT NOT NULL CHECK (role IN ('student', 'club_rep', 'admin')),
   department  TEXT NOT NULL DEFAULT 'General',
   created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
-  CHECK (email LIKE '%@iith.ac.in')
+  CHECK (email LIKE '%@example.org')
 );
 
 -- 2. Bookable campus resources (sports courts, club/seminar rooms, shared lab gear)
