@@ -37,6 +37,29 @@ export interface NavCounts {
   requests: number;
   bookings: number;
   desk: number;
+  notices: number;
+}
+
+export type NoticeKind =
+  | "request_made"
+  | "approved"
+  | "rejected"
+  | "expired"
+  | "released"
+  | "moved"
+  | "strike_added"
+  | "key_overdue";
+
+export interface NoticeView {
+  id: string;
+  recipientId: string;
+  bookingId: string | null;
+  kind: NoticeKind;
+  text: string;
+  createdAt: string;
+  readAt: string | null;
+  sentAt: string | null;
+  attempts: number;
 }
 
 export interface DoorSignData {
@@ -214,10 +237,21 @@ export interface ConflictPayload {
     | "KEY_CODE_INVALID"
     | "KEY_CODE_LOCKED"
     | "KEY_WINDOW_CLOSED"
-    | "ROOM_OFFLINE";
+    | "ROOM_OFFLINE"
+    | "AV_UNAVAILABLE";
   sqlstate?: string;
   alternatives?: ConflictAlternative[];
-  displacedBookings?: Array<{ id: string; purpose: string; userName: string; startsAt: string; endsAt: string }>;
+  displacedBookings?: Array<{
+    id: string;
+    purpose: string;
+    userName: string;
+    roomId?: string;
+    roomName?: string;
+    status?: BookingStatus;
+    avNeeded?: boolean;
+    startsAt: string;
+    endsAt: string;
+  }>;
   failedAttempts?: number;
   remainingAttempts?: number;
 }

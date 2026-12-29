@@ -60,6 +60,15 @@ export const maintenanceBlockSchema = z
     path: ["endsAt"],
   });
 
+export const adminReleaseBookingSchema = z.object({
+  reason: z.string().trim().min(3, "Enter a reason to release this booking.").max(200),
+});
+
+export const adminMoveBookingSchema = z.object({
+  targetRoomId: z.string().uuid("Select a destination room."),
+  reason: z.string().trim().min(3, "Enter a reason to move this booking.").max(200),
+});
+
 export const dateQuerySchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Date must be YYYY-MM-DD");
 
 export const REJECT_REASONS = [

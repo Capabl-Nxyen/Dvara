@@ -13,7 +13,7 @@ export interface TransitionRule {
 /**
  * Single authoritative state-machine table for classroom bookings.
  * Exact moves:
- *   held      -> confirmed | rejected | expired | cancelled
+ *   held      -> confirmed | rejected | expired | cancelled | displaced
  *   confirmed -> key_out | no_show | cancelled | displaced
  *   key_out   -> returned
  */
@@ -45,6 +45,13 @@ export const ALLOWED_TRANSITIONS: readonly TransitionRule[] = [
     allowedActors: ["student", "admin"],
     releasesSlot: true,
     description: "Student cancels pending request and frees slot",
+  },
+  {
+    from: "held",
+    to: "displaced",
+    allowedActors: ["admin"],
+    releasesSlot: true,
+    description: "Released by an admin override with reason and frees slot",
   },
   {
     from: "confirmed",

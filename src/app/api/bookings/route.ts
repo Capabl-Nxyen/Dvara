@@ -1,6 +1,7 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { createRoomRequest, listBookings, SlotLockError } from "@/lib/booking-service";
+import { flushPendingNotices } from "@/lib/notices";
 import type { BookingStatus } from "@/lib/types";
 import { createRoomRequestSchema, dateQuerySchema } from "@/lib/validation";
 
@@ -63,6 +64,7 @@ export async function POST(req: Request) {
     }
 
     const result = await createRoomRequest(user, parsed.data);
+    after(() => flushPendingNotices());
     return NextResponse.json(result, { status: result.idempotentReplay ? 200 : 201 });
   } catch (err) {
     if (err instanceof SlotLockError) {

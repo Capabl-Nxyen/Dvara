@@ -12,6 +12,8 @@ import {
   MAX_WRONG_KEY_ATTEMPTS,
 } from "./key-custody";
 import { canTransition, type TransitionActor } from "./state-machine";
+import { formatNoticeText } from "./notice-templates";
+import { countUnreadNotices, insertNoticeInTx } from "./notices";
 import { formatIstRange12, formatIstTime12, getDayBoundsIso, istToIso, todayIstDate } from "./time";
 import type {
   AuditLogEntry,
@@ -320,13 +322,26 @@ async function executeTransitionInTx(
   };
 }
 
-/** Lazy expiry for stale faculty approvals and uncollected keys (no-show -> 1 strike). */
+/** Lazy expiry for stale faculty approvals, uncollected keys (no-show -> 1 strike), and overdue key notices. */
 export async function runLazyExpiryInTx(client: PoolClient): Promise<{
   expiredHoldIds: string[];
   noShowIds: string[];
+  overdueNoticeCount: number;
 }> {
-  const staleHolds = await client.query<{ id: string }>(
-    `SELECT id FROM bookings WHERE status = 'held' AND hold_expires_at < now() FOR UPDATE SKIP LOCKED`
+  const staleHolds = await client.query<{
+    id: string;
+    user_id: string;
+    purpose: string;
+    starts_at: string;
+    ends_at: string;
+    room_name: string;
+  }>(
+    `SELECT b.id, b.user_id, b.purpose, b.starts_at, b.ends_at, r.name AS room_name
+     FROM bookings b
+     JOIN booking_allocations a ON a.booking_id = b.id
+     JOIN resources r ON r.id = a.resource_id
+     WHERE b.status = 'held' AND b.hold_expires_at < now()
+     FOR UPDATE OF b SKIP LOCKED`
   );
   const expiredHoldIds: string[] = [];
   for (const row of staleHolds.rows) {
@@ -339,13 +354,30 @@ export async function runLazyExpiryInTx(client: PoolClient): Promise<{
       extraParams: [],
       auditAction: "approval.expired",
     });
+    const when = formatIstRange12(new Date(row.starts_at).toISOString(), new Date(row.ends_at).toISOString());
+    await insertNoticeInTx(client, {
+      recipientId: row.user_id,
+      bookingId: row.id,
+      kind: "expired",
+      text: formatNoticeText("expired", { roomName: row.room_name, when, purpose: row.purpose }),
+    });
     expiredHoldIds.push(row.id);
   }
 
-  const missedKeys = await client.query<{ id: string; user_id: string; purpose: string }>(
-    `SELECT id, user_id, purpose FROM bookings
-     WHERE status = 'confirmed' AND key_valid_until IS NOT NULL AND key_valid_until < now()
-     FOR UPDATE SKIP LOCKED`
+  const missedKeys = await client.query<{
+    id: string;
+    user_id: string;
+    purpose: string;
+    starts_at: string;
+    ends_at: string;
+    room_name: string;
+  }>(
+    `SELECT b.id, b.user_id, b.purpose, b.starts_at, b.ends_at, r.name AS room_name
+     FROM bookings b
+     JOIN booking_allocations a ON a.booking_id = b.id
+     JOIN resources r ON r.id = a.resource_id
+     WHERE b.status = 'confirmed' AND b.key_valid_until IS NOT NULL AND b.key_valid_until < now()
+     FOR UPDATE OF b SKIP LOCKED`
   );
   const noShowIds: string[] = [];
   for (const row of missedKeys.rows) {
@@ -358,10 +390,23 @@ export async function runLazyExpiryInTx(client: PoolClient): Promise<{
       extraParams: [],
       auditAction: "key.no_show",
     });
+    const strikeReason = `No-show: key not collected within 20 min for "${row.purpose}"`;
     await client.query(
       `INSERT INTO strikes (user_id, booking_id, reason) VALUES ($1, $2, $3)`,
-      [row.user_id, row.id, `No-show: key not collected within 20 min for "${row.purpose}"`]
+      [row.user_id, row.id, strikeReason]
     );
+    const when = formatIstRange12(new Date(row.starts_at).toISOString(), new Date(row.ends_at).toISOString());
+    await insertNoticeInTx(client, {
+      recipientId: row.user_id,
+      bookingId: row.id,
+      kind: "strike_added",
+      text: formatNoticeText("strike_added", {
+        roomName: row.room_name,
+        when,
+        purpose: row.purpose,
+        reason: strikeReason,
+      }),
+    });
     await writeAudit("System Scheduler (Lazy)", "system", null, "strike.issued", `Strike issued for no-show on "${row.purpose}".`, {
       bookingId: row.id,
       metadata: { userId: row.user_id, cause: "no_show" },
@@ -370,10 +415,85 @@ export async function runLazyExpiryInTx(client: PoolClient): Promise<{
     noShowIds.push(row.id);
   }
 
-  return { expiredHoldIds, noShowIds };
+  // Lazy key-overdue notices (deduplicated per recipient + booking)
+  const overdueRes = await client.query<{
+    id: string;
+    user_id: string;
+    resource_id: string;
+    room_name: string;
+    purpose: string;
+    starts_at: string;
+    ends_at: string;
+  }>(
+    `SELECT b.id, b.user_id, a.resource_id, r.name AS room_name, b.purpose, b.starts_at, b.ends_at
+     FROM bookings b
+     JOIN booking_allocations a ON a.booking_id = b.id
+     JOIN resources r ON r.id = a.resource_id
+     WHERE b.status = 'key_out' AND b.ends_at + interval '15 minutes' < now()`
+  );
+  let overdueNoticeCount = 0;
+  for (const ov of overdueRes.rows) {
+    const ovWhen = formatIstRange12(new Date(ov.starts_at).toISOString(), new Date(ov.ends_at).toISOString());
+    const existingSelf = await client.query(
+      `SELECT 1 FROM notices WHERE recipient_id = $1 AND booking_id = $2 AND kind = 'key_overdue' LIMIT 1`,
+      [ov.user_id, ov.id]
+    );
+    if (existingSelf.rowCount === 0) {
+      await insertNoticeInTx(client, {
+        recipientId: ov.user_id,
+        bookingId: ov.id,
+        kind: "key_overdue",
+        text: formatNoticeText("key_overdue", { roomName: ov.room_name, when: ovWhen, purpose: ov.purpose }),
+      });
+      overdueNoticeCount += 1;
+    }
+
+    const nextRes = await client.query<{
+      id: string;
+      user_id: string;
+      purpose: string;
+      starts_at: string;
+      ends_at: string;
+    }>(
+      `SELECT b.id, b.user_id, b.purpose, b.starts_at, b.ends_at
+       FROM bookings b
+       JOIN booking_allocations a ON a.booking_id = b.id
+       WHERE a.resource_id = $1
+         AND b.id <> $2
+         AND b.status IN ('held', 'confirmed')
+         AND b.ends_at > $3::timestamptz
+       ORDER BY b.starts_at ASC
+       LIMIT 1`,
+      [ov.resource_id, ov.id, ov.ends_at]
+    );
+    const next = nextRes.rows[0];
+    if (next) {
+      const existingNext = await client.query(
+        `SELECT 1 FROM notices WHERE recipient_id = $1 AND booking_id = $2 AND kind = 'key_overdue' LIMIT 1`,
+        [next.user_id, next.id]
+      );
+      if (existingNext.rowCount === 0) {
+        const nextWhen = formatIstRange12(new Date(next.starts_at).toISOString(), new Date(next.ends_at).toISOString());
+        await insertNoticeInTx(client, {
+          recipientId: next.user_id,
+          bookingId: next.id,
+          kind: "key_overdue",
+          text: `Key overdue: previous key for ${ov.room_name} (ended ${formatIstTime12(new Date(ov.ends_at).toISOString())}) is still out before your booking (${nextWhen}). Check with Security Desk.`,
+        });
+        overdueNoticeCount += 1;
+      }
+    }
+  }
+
+  return { expiredHoldIds, noShowIds, overdueNoticeCount };
 }
 
-export async function runLazySweep(): Promise<{ expiredHoldIds: string[]; noShowIds: string[]; ranAt: string }> {
+export async function runLazySweep(): Promise<{
+  expiredHoldIds: string[];
+  noShowIds: string[];
+  overdueNoticeCount: number;
+  ranAt: string;
+}> {
   const res = await withTransaction((client) => runLazyExpiryInTx(client));
   return { ...res, ranAt: new Date().toISOString() };
 }
@@ -433,7 +553,7 @@ export async function ensureDailyDemoReset(): Promise<void> {
 }
 
 export async function getNavCounts(user: SessionUser): Promise<NavCounts> {
-  const [reqRes, bookRes, deskRes] = await Promise.all([
+  const [reqRes, bookRes, deskRes, notices] = await Promise.all([
     user.role === "faculty"
       ? query<{ c: number }>(`SELECT count(*)::int AS c FROM bookings WHERE faculty_id = $1 AND status = 'held'`, [user.id])
       : query<{ c: number }>(`SELECT count(*)::int AS c FROM bookings WHERE status = 'held'`),
@@ -442,11 +562,13 @@ export async function getNavCounts(user: SessionUser): Promise<NavCounts> {
       [user.id]
     ),
     query<{ c: number }>(`SELECT count(*)::int AS c FROM bookings WHERE status IN ('confirmed', 'key_out')`),
+    countUnreadNotices(user.id).catch(() => 0),
   ]);
   return {
     requests: reqRes.rows[0]?.c ?? 0,
     bookings: bookRes.rows[0]?.c ?? 0,
     desk: deskRes.rows[0]?.c ?? 0,
+    notices,
   };
 }
 
@@ -1097,6 +1219,18 @@ export async function createRoomRequest(
         }
       );
 
+      await insertNoticeInTx(client, {
+        recipientId: input.facultyId,
+        bookingId,
+        kind: "request_made",
+        text: formatNoticeText("request_made", {
+          roomName: targetRoom.name,
+          when: formatIstRange12(input.startsAt, input.endsAt),
+          purpose: input.purpose,
+          studentName: actor.fullName,
+        }),
+      });
+
       const booking = await getBookingById(bookingId, client);
       if (!booking) throw new Error("Failed to load created request.");
       return { booking, idempotentReplay: false };
@@ -1188,8 +1322,20 @@ export async function decideFacultyRequest(
   return withTransaction(async (client) => {
     await runLazyExpiryInTx(client);
 
-    const rowRes = await client.query<{ faculty_id: string | null; starts_at: string; status: BookingStatus }>(
-      `SELECT faculty_id, starts_at, status FROM bookings WHERE id = $1 FOR UPDATE`,
+    const rowRes = await client.query<{
+      faculty_id: string | null;
+      user_id: string;
+      starts_at: string;
+      ends_at: string;
+      purpose: string;
+      room_name: string;
+      status: BookingStatus;
+    }>(
+      `SELECT b.faculty_id, b.user_id, b.starts_at, b.ends_at, b.purpose, r.name AS room_name, b.status
+       FROM bookings b
+       JOIN booking_allocations a ON a.booking_id = b.id
+       JOIN resources r ON r.id = a.resource_id
+       WHERE b.id = $1 FOR UPDATE OF b`,
       [bookingId]
     );
     const row = rowRes.rows[0];
@@ -1198,6 +1344,8 @@ export async function decideFacultyRequest(
     if (actor.role === "faculty" && row.faculty_id !== actor.id) {
       throw new SlotLockError(403, { error: "This request does not name you as faculty in charge." });
     }
+
+    const when = formatIstRange12(new Date(row.starts_at).toISOString(), new Date(row.ends_at).toISOString());
 
     if (decision === "approve") {
       const code = generateKeyCode();
@@ -1215,6 +1363,12 @@ export async function decideFacultyRequest(
         auditAction: "approval.approved",
         auditDetail: `Approved request and issued 6-digit key code (valid ${formatIstTime12(validFrom)}–${formatIstTime12(validUntil)}).`,
       });
+      await insertNoticeInTx(client, {
+        recipientId: row.user_id,
+        bookingId,
+        kind: "approved",
+        text: formatNoticeText("approved", { roomName: row.room_name, when, purpose: row.purpose }),
+      });
     } else {
       const finalReason = reason?.trim() || "Not approved";
       await executeTransitionInTx(client, {
@@ -1226,6 +1380,17 @@ export async function decideFacultyRequest(
         extraSetSql: `decision_reason = $4, decided_at = now(), decided_by = $5, hold_expires_at = NULL`,
         extraParams: [finalReason, actor.id],
         auditAction: "approval.rejected",
+      });
+      await insertNoticeInTx(client, {
+        recipientId: row.user_id,
+        bookingId,
+        kind: "rejected",
+        text: formatNoticeText("rejected", {
+          roomName: row.room_name,
+          when,
+          purpose: row.purpose,
+          reason: finalReason,
+        }),
       });
     }
 
@@ -1453,9 +1618,10 @@ export async function returnKey(
     if (condition === "not_cleaned" || condition === "damaged") {
       strikeIssued = true;
       const condLabel = condition === "not_cleaned" ? "Room left not cleaned" : "Room reported damaged";
+      const strikeReason = `${condLabel}${note?.trim() ? `: ${note.trim()}` : ""}`;
       await client.query(
         `INSERT INTO strikes (user_id, booking_id, reason) VALUES ($1, $2, $3)`,
-        [move.userId, bookingId, `${condLabel}${note?.trim() ? `: ${note.trim()}` : ""}`]
+        [move.userId, bookingId, strikeReason]
       );
       await writeAudit(
         actor.fullName,
@@ -1465,6 +1631,29 @@ export async function returnKey(
         `Strike issued on return: ${condLabel}${note?.trim() ? ` (${note.trim()})` : ""}.`,
         { resourceId: move.roomId, bookingId, client }
       );
+      const bMeta = await client.query<{ starts_at: string; ends_at: string; room_name: string }>(
+        `SELECT b.starts_at, b.ends_at, r.name AS room_name
+         FROM bookings b
+         JOIN booking_allocations a ON a.booking_id = b.id
+         JOIN resources r ON r.id = a.resource_id
+         WHERE b.id = $1`,
+        [bookingId]
+      );
+      const meta = bMeta.rows[0];
+      const when = meta
+        ? formatIstRange12(new Date(meta.starts_at).toISOString(), new Date(meta.ends_at).toISOString())
+        : "recent booking";
+      await insertNoticeInTx(client, {
+        recipientId: move.userId,
+        bookingId,
+        kind: "strike_added",
+        text: formatNoticeText("strike_added", {
+          roomName: meta?.room_name ?? "room",
+          when,
+          purpose: move.purpose,
+          reason: strikeReason,
+        }),
+      });
     }
 
     const booking = await getBookingById(bookingId, client);
@@ -1570,10 +1759,354 @@ export async function clearStrike(actor: SessionUser, strikeId: string, reason: 
   });
 }
 
+export async function listFreeRoomsAt(
+  startsAtIso: string,
+  endsAtIso: string,
+  opts?: { excludeRoomId?: string; requireProjector?: boolean }
+): Promise<ConflictAlternative[]> {
+  const res = await query<RoomRow>(
+    `SELECT r.id, r.slug, r.name, r.location_label, r.capacity, r.has_projector, r.buffer_minutes, r.is_operational, r.status_note
+     FROM resources r
+     WHERE r.is_operational = true
+       AND ($3::uuid IS NULL OR r.id <> $3::uuid)
+       AND ($4::boolean = false OR r.has_projector = true)
+       AND NOT EXISTS (
+         SELECT 1 FROM booking_allocations a
+         WHERE a.resource_id = r.id
+           AND a.status IN ('held', 'confirmed', 'key_out', 'maintenance')
+           AND a.period && tstzrange($1::timestamptz, $2::timestamptz, '[)')
+       )
+     ORDER BY r.name ASC`,
+    [startsAtIso, endsAtIso, opts?.excludeRoomId ?? null, Boolean(opts?.requireProjector)]
+  );
+  return res.rows.map((r) => ({
+    type: "other_room" as const,
+    roomId: r.id,
+    roomName: r.name,
+    startsAt: startsAtIso,
+    endsAt: endsAtIso,
+    label: `${r.name} at ${formatIstTime12(startsAtIso)}`,
+  }));
+}
+
+/**
+ * Admin override: release any held or confirmed booking (status -> displaced) with a mandatory reason.
+ * Refused once the key is out. Frees the slot immediately and writes audit + student notice in one tx.
+ */
+export async function releaseBookingAsAdmin(
+  actor: SessionUser,
+  bookingId: string,
+  reason: string
+): Promise<BookingView> {
+  if (actor.role !== "admin") {
+    throw new SlotLockError(403, { error: "Only Admin can release a booking." });
+  }
+  const cleanReason = reason.trim();
+  if (cleanReason.length < 3) {
+    throw new SlotLockError(400, { error: "Enter a reason to release this booking." });
+  }
+
+  return withTransaction(async (client) => {
+    await runLazyExpiryInTx(client);
+
+    const curRes = await client.query<{
+      id: string;
+      status: BookingStatus;
+      user_id: string;
+      purpose: string;
+      starts_at: string;
+      ends_at: string;
+      room_name: string;
+      resource_id: string;
+    }>(
+      `SELECT b.id, b.status, b.user_id, b.purpose, b.starts_at, b.ends_at, r.name AS room_name, a.resource_id
+       FROM bookings b
+       JOIN booking_allocations a ON a.booking_id = b.id
+       JOIN resources r ON r.id = a.resource_id
+       WHERE b.id = $1 FOR UPDATE OF b`,
+      [bookingId]
+    );
+    const cur = curRes.rows[0];
+    if (!cur) throw new SlotLockError(404, { error: "Booking not found." });
+    if (cur.status !== "held" && cur.status !== "confirmed") {
+      throw new SlotLockError(409, {
+        error:
+          cur.status === "key_out"
+            ? "Cannot release a booking once the key is out."
+            : `Cannot release booking in status "${cur.status}".`,
+        code: "INVALID_TRANSITION",
+      });
+    }
+
+    await executeTransitionInTx(client, {
+      bookingId,
+      to: "displaced",
+      actor: "admin",
+      actorUser: actor,
+      reason: cleanReason,
+      extraSetSql: `decision_reason = $4, decided_at = now(), decided_by = $5, hold_expires_at = NULL`,
+      extraParams: [`Released by admin: ${cleanReason}`, actor.id],
+      auditAction: "admin.released",
+      auditDetail: `Released ${cur.room_name} ("${cur.purpose}") — ${cleanReason}`,
+    });
+
+    const when = formatIstRange12(new Date(cur.starts_at).toISOString(), new Date(cur.ends_at).toISOString());
+    await insertNoticeInTx(client, {
+      recipientId: cur.user_id,
+      bookingId,
+      kind: "released",
+      text: formatNoticeText("released", {
+        roomName: cur.room_name,
+        when,
+        purpose: cur.purpose,
+        reason: cleanReason,
+      }),
+    });
+
+    const updated = await getBookingById(bookingId, client);
+    if (!updated) throw new Error("Failed to reload booking.");
+    return updated;
+  });
+}
+
+/**
+ * Admin override: move any held or confirmed booking to another room at the same date and time.
+ * Takes advisory transaction locks on BOTH rooms in sorted id order inside one transaction.
+ * The PostgreSQL EXCLUDE USING gist constraint decides conflicts (23P01 -> 409 + free rooms).
+ * Refuses if the booking needs AV and the target room has no projector. Key code stays unchanged.
+ */
+export async function moveBookingToRoomAsAdmin(
+  actor: SessionUser,
+  bookingId: string,
+  targetRoomId: string,
+  reason: string
+): Promise<BookingView> {
+  if (actor.role !== "admin") {
+    throw new SlotLockError(403, { error: "Only Admin can move a booking." });
+  }
+  const cleanReason = reason.trim();
+  if (cleanReason.length < 3) {
+    throw new SlotLockError(400, { error: "Enter a reason to move this booking." });
+  }
+
+  let moveContext: {
+    fromRoomId: string;
+    fromRoomName: string;
+    startsAtIso: string;
+    endsAtIso: string;
+    avNeeded: boolean;
+  } | null = null;
+
+  const runAttempt = () =>
+    withTransaction(async (client) => {
+      // Read current room first so we can lock BOTH rooms in deterministic sorted ID order
+      const peek = await client.query<{ resource_id: string }>(
+        `SELECT resource_id FROM booking_allocations WHERE booking_id = $1`,
+        [bookingId]
+      );
+      if (!peek.rows[0]) {
+        throw new SlotLockError(404, { error: "Booking not found." });
+      }
+      const fromRoomId = peek.rows[0].resource_id;
+      const lockIds = Array.from(new Set([fromRoomId, targetRoomId])).sort();
+      for (const id of lockIds) {
+        await client.query(`SELECT pg_advisory_xact_lock(hashtext($1::text))`, [id]);
+      }
+
+      await runLazyExpiryInTx(client);
+
+      const curRes = await client.query<{
+        id: string;
+        status: BookingStatus;
+        user_id: string;
+        purpose: string;
+        av_needed: boolean;
+        starts_at: string;
+        ends_at: string;
+        resource_id: string;
+        room_name: string;
+      }>(
+        `SELECT b.id, b.status, b.user_id, b.purpose, b.av_needed, b.starts_at, b.ends_at,
+                a.resource_id, r.name AS room_name
+         FROM bookings b
+         JOIN booking_allocations a ON a.booking_id = b.id
+         JOIN resources r ON r.id = a.resource_id
+         WHERE b.id = $1 FOR UPDATE OF b`,
+        [bookingId]
+      );
+      const cur = curRes.rows[0];
+      if (!cur) throw new SlotLockError(404, { error: "Booking not found." });
+
+      const startsAtIso = new Date(cur.starts_at).toISOString();
+      const endsAtIso = new Date(cur.ends_at).toISOString();
+      moveContext = {
+        fromRoomId: cur.resource_id,
+        fromRoomName: cur.room_name,
+        startsAtIso,
+        endsAtIso,
+        avNeeded: cur.av_needed,
+      };
+
+      if (cur.status !== "held" && cur.status !== "confirmed") {
+        throw new SlotLockError(409, {
+          error:
+            cur.status === "key_out"
+              ? "Cannot move a booking once the key is out."
+              : `Cannot move booking in status "${cur.status}".`,
+          code: "INVALID_TRANSITION",
+        });
+      }
+      if (cur.resource_id === targetRoomId) {
+        throw new SlotLockError(400, { error: "Choose a different destination room." });
+      }
+
+      const targetRes = await client.query<RoomRow>(
+        `SELECT id, slug, name, location_label, capacity, has_projector, buffer_minutes, is_operational, status_note
+         FROM resources WHERE id = $1`,
+        [targetRoomId]
+      );
+      const target = targetRes.rows[0];
+      if (!target) throw new SlotLockError(404, { error: "Destination room does not exist." });
+      if (!target.is_operational) {
+        throw new SlotLockError(409, {
+          error: `${target.name} is temporarily offline.`,
+          code: "ROOM_OFFLINE",
+        });
+      }
+      if (cur.av_needed && !target.has_projector) {
+        const alternatives = await listFreeRoomsAt(startsAtIso, endsAtIso, {
+          excludeRoomId: cur.resource_id,
+          requireProjector: true,
+        }).catch(() => []);
+        throw new SlotLockError(409, {
+          error: `${target.name} has no projector, and this booking needs AV.`,
+          code: "AV_UNAVAILABLE",
+          alternatives,
+        });
+      }
+
+      // Update allocation in place — PostgreSQL EXCLUDE USING gist enforces zero overlap atomically!
+      await client.query(
+        `UPDATE booking_allocations
+         SET resource_id = $2, buffer_minutes = $3
+         WHERE booking_id = $1`,
+        [bookingId, target.id, target.buffer_minutes]
+      );
+
+      // Keep key_code unchanged; record override reason on booking
+      await client.query(
+        `UPDATE bookings
+         SET decision_reason = $2, updated_at = now()
+         WHERE id = $1`,
+        [bookingId, `Moved from ${cur.room_name} to ${target.name}: ${cleanReason}`]
+      );
+
+      await writeAudit(
+        actor.fullName,
+        actor.role,
+        actor.id,
+        "admin.moved_room",
+        `Moved "${cur.purpose}" from ${cur.room_name} to ${target.name} (${formatIstRange12(startsAtIso, endsAtIso)}): ${cleanReason}.`,
+        {
+          resourceId: target.id,
+          bookingId,
+          metadata: { fromRoomId: cur.resource_id, fromRoomName: cur.room_name, toRoomId: target.id, toRoomName: target.name, reason: cleanReason },
+          client,
+        }
+      );
+
+      const when = formatIstRange12(startsAtIso, endsAtIso);
+      await insertNoticeInTx(client, {
+        recipientId: cur.user_id,
+        bookingId,
+        kind: "moved",
+        text: formatNoticeText("moved", {
+          roomName: cur.room_name,
+          newRoomName: target.name,
+          when,
+          purpose: cur.purpose,
+          reason: cleanReason,
+        }),
+      });
+
+      const updated = await getBookingById(bookingId, client);
+      if (!updated) throw new Error("Failed to reload booking.");
+      return updated;
+    });
+
+  try {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        return await runAttempt();
+      } catch (err) {
+        if (getPgErrorCode(err) === "40P01") {
+          if (attempt === 0) continue;
+          throw new SlotLockError(409, {
+            error: "Concurrent contention (40P01) while moving rooms. Please try again.",
+            code: "OVERLAP_CONFLICT",
+            sqlstate: "40P01",
+          });
+        }
+        throw err;
+      }
+    }
+    throw new Error("Unreachable retry exit");
+  } catch (err) {
+    if (err instanceof SlotLockError) throw err;
+    if (isPgExclusionViolation(err)) {
+      const ctx = moveContext as {
+        fromRoomId: string;
+        fromRoomName: string;
+        startsAtIso: string;
+        endsAtIso: string;
+        avNeeded: boolean;
+      } | null;
+      const alternatives = ctx
+        ? await listFreeRoomsAt(ctx.startsAtIso, ctx.endsAtIso, {
+            excludeRoomId: ctx.fromRoomId,
+            requireProjector: ctx.avNeeded,
+          }).catch(() => [])
+        : [];
+      const altText =
+        alternatives.length > 0
+          ? ` Free: ${alternatives.map((a) => a.roomName).join(", ")}.`
+          : " No other rooms are free at that time.";
+      await writeAudit(
+        actor.fullName,
+        actor.role,
+        actor.id,
+        "admin.move_conflict_23p01",
+        `Blocked move to taken room via EXCLUDE USING gist.`,
+        { resourceId: targetRoomId, bookingId, sqlstate: "23P01" }
+      ).catch(() => {});
+      throw new SlotLockError(409, {
+        error: `That room is already taken for this time slot.${altText}`,
+        code: "OVERLAP_CONFLICT",
+        sqlstate: "23P01",
+        alternatives,
+      });
+    }
+    throw err;
+  }
+}
+
 export async function createMaintenanceBlock(
   actor: SessionUser,
   input: { roomId: string; startsAt: string; endsAt: string; reason: string; displaceExisting: boolean }
-): Promise<{ booking: BookingView; displacedBookings: Array<{ id: string; purpose: string; userName: string; startsAt: string; endsAt: string }> }> {
+): Promise<{
+  booking: BookingView;
+  displacedBookings: Array<{
+    id: string;
+    purpose: string;
+    userName: string;
+    roomId: string;
+    roomName: string;
+    status: BookingStatus;
+    avNeeded: boolean;
+    startsAt: string;
+    endsAt: string;
+  }>;
+}> {
   if (actor.role !== "admin") {
     throw new SlotLockError(403, { error: "Admin role is required to block a room." });
   }
@@ -1586,13 +2119,19 @@ export async function createMaintenanceBlock(
       id: string;
       purpose: string;
       status: BookingStatus;
+      user_id: string;
       user_name: string;
+      resource_id: string;
+      room_name: string;
+      av_needed: boolean;
       starts_at: string;
       ends_at: string;
     }>(
-      `SELECT b.id, b.purpose, b.status, u.full_name AS user_name, b.starts_at, b.ends_at
+      `SELECT b.id, b.purpose, b.status, b.user_id, u.full_name AS user_name,
+              a.resource_id, r.name AS room_name, b.av_needed, b.starts_at, b.ends_at
        FROM booking_allocations a
        JOIN bookings b ON b.id = a.booking_id
+       JOIN resources r ON r.id = a.resource_id
        JOIN users u ON u.id = b.user_id
        WHERE a.resource_id = $1
          AND a.status IN ('held', 'confirmed', 'key_out', 'maintenance')
@@ -1605,40 +2144,45 @@ export async function createMaintenanceBlock(
       id: r.id,
       purpose: r.purpose,
       userName: r.user_name,
+      roomId: r.resource_id,
+      roomName: r.room_name,
+      status: r.status,
+      avNeeded: r.av_needed,
       startsAt: new Date(r.starts_at).toISOString(),
       endsAt: new Date(r.ends_at).toISOString(),
     }));
 
     if (overlapRes.rows.length > 0 && !input.displaceExisting) {
       throw new SlotLockError(409, {
-        error: `${overlapRes.rows.length} booking(s) overlap this block. Confirm displacement to move them.`,
+        error: `${overlapRes.rows.length} booking(s) overlap this block. Move or release each booking below, or confirm displacement.`,
         code: "MAINTENANCE_CONFLICT",
         displacedBookings,
       });
     }
 
     for (const row of overlapRes.rows) {
-      if (row.status === "confirmed") {
+      if (row.status === "confirmed" || row.status === "held") {
         await executeTransitionInTx(client, {
           bookingId: row.id,
           to: "displaced",
           actor: "admin",
           actorUser: actor,
           reason: input.reason,
-          extraSetSql: `decision_reason = $4`,
-          extraParams: [`Displaced by maintenance: ${input.reason}`],
-          auditAction: "admin.displaced",
-        });
-      } else if (row.status === "held") {
-        await executeTransitionInTx(client, {
-          bookingId: row.id,
-          to: "cancelled",
-          actor: "admin",
-          actorUser: actor,
-          reason: input.reason,
           extraSetSql: `decision_reason = $4, hold_expires_at = NULL`,
-          extraParams: [`Cancelled for maintenance: ${input.reason}`],
-          auditAction: "admin.displaced_hold",
+          extraParams: [`Displaced by maintenance: ${input.reason}`],
+          auditAction: row.status === "held" ? "admin.displaced_hold" : "admin.displaced",
+        });
+        const when = formatIstRange12(new Date(row.starts_at).toISOString(), new Date(row.ends_at).toISOString());
+        await insertNoticeInTx(client, {
+          recipientId: row.user_id,
+          bookingId: row.id,
+          kind: "released",
+          text: formatNoticeText("released", {
+            roomName: row.room_name,
+            when,
+            purpose: row.purpose,
+            reason: `Maintenance block: ${input.reason}`,
+          }),
         });
       } else {
         throw new SlotLockError(409, {
@@ -1805,6 +2349,7 @@ async function resetDemoDataInTx(
   auditAction = "demo.reset"
 ): Promise<{ rooms: number; users: number; bookings: number; strikes: number }> {
   await client.query(`SELECT pg_advisory_xact_lock(hashtext('slotlock:reset-rooms'))`);
+  await client.query(`DELETE FROM notices`);
   await client.query(`DELETE FROM audit_logs`);
   await client.query(`DELETE FROM strikes`);
   await client.query(`DELETE FROM bookings`);

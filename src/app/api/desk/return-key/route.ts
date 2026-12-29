@@ -1,6 +1,7 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { returnKey, SlotLockError } from "@/lib/booking-service";
+import { flushPendingNotices } from "@/lib/notices";
 import { returnKeySchema } from "@/lib/validation";
 
 export async function POST(req: Request) {
@@ -14,6 +15,7 @@ export async function POST(req: Request) {
       );
     }
     const result = await returnKey(user, parsed.data.bookingId, parsed.data.condition, parsed.data.note);
+    after(() => flushPendingNotices());
     return NextResponse.json(result);
   } catch (err) {
     if (err instanceof SlotLockError) {

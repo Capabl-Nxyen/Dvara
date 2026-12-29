@@ -6,6 +6,7 @@ CREATE EXTENSION IF NOT EXISTS btree_gist;
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
 -- Fresh room-register schema resets prior demo tables safely ONLY when explicitly run via db:setup on branch rooms.
+DROP TABLE IF EXISTS notices CASCADE;
 DROP TABLE IF EXISTS demo_meta CASCADE;
 DROP TABLE IF EXISTS audit_logs CASCADE;
 DROP TABLE IF EXISTS strikes CASCADE;
@@ -190,7 +191,36 @@ CREATE TABLE audit_logs (
 CREATE INDEX idx_audit_created_at
   ON audit_logs (created_at DESC);
 
--- 7. Tiny key-value table tracking automatic demo reset (daily IST + 60-min idle)
+-- 7. Transactional notices outbox (written inside the same tx as the state change; optional webhook delivery)
+CREATE TABLE notices (
+  id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  recipient_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  booking_id   UUID REFERENCES bookings(id) ON DELETE SET NULL,
+  kind         TEXT NOT NULL CHECK (kind IN (
+                 'request_made',
+                 'approved',
+                 'rejected',
+                 'expired',
+                 'released',
+                 'moved',
+                 'strike_added',
+                 'key_overdue'
+               )),
+  text         TEXT NOT NULL,
+  created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+  read_at      TIMESTAMPTZ,
+  sent_at      TIMESTAMPTZ,
+  attempts     INT NOT NULL DEFAULT 0 CHECK (attempts >= 0)
+);
+
+CREATE INDEX idx_notices_recipient_unread
+  ON notices (recipient_id, read_at, created_at DESC);
+
+CREATE INDEX idx_notices_unsent
+  ON notices (created_at ASC)
+  WHERE sent_at IS NULL AND attempts < 3;
+
+-- 8. Tiny key-value table tracking automatic demo reset (daily IST + 60-min idle)
 CREATE TABLE demo_meta (
   key            TEXT PRIMARY KEY,
   value          TEXT NOT NULL,

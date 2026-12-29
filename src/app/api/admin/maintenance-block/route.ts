@@ -1,6 +1,7 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { createMaintenanceBlock, SlotLockError } from "@/lib/booking-service";
+import { flushPendingNotices } from "@/lib/notices";
 import { maintenanceBlockSchema } from "@/lib/validation";
 
 export async function POST(req: Request) {
@@ -14,6 +15,7 @@ export async function POST(req: Request) {
       );
     }
     const result = await createMaintenanceBlock(user, parsed.data);
+    after(() => flushPendingNotices());
     return NextResponse.json(result, { status: 201 });
   } catch (err) {
     if (err instanceof SlotLockError) {

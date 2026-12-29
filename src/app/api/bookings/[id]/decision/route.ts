@@ -1,6 +1,7 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { decideFacultyRequest, SlotLockError } from "@/lib/booking-service";
+import { flushPendingNotices } from "@/lib/notices";
 import { facultyDecisionSchema } from "@/lib/validation";
 
 export async function POST(
@@ -18,6 +19,7 @@ export async function POST(
       );
     }
     const booking = await decideFacultyRequest(user, id, parsed.data.decision, parsed.data.reason);
+    after(() => flushPendingNotices());
     return NextResponse.json({ booking });
   } catch (err) {
     if (err instanceof SlotLockError) {
