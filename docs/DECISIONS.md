@@ -1,4 +1,4 @@
-# Design Decisions & Trade-Offs (SlotLock Rooms)
+# Design Decisions & Trade-Offs (Dvara)
 
 Six concrete engineering decisions behind the lecture-hall booking register, each with its real trade-off and what breaks first at 10× load.
 

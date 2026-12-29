@@ -1,4 +1,4 @@
-# SlotLock — Lecture-Hall Room Register (Round 1 Report)
+# Dvara — Lecture-Hall Room Register (Round 1 Report)
 
 **Event:** Lambda Hackathon (Elan & nVision, IIT Hyderabad)  
 **Theme:** *Beyond the Group Chat: replacing the campus workflows that run on WhatsApp groups and Google Forms*  

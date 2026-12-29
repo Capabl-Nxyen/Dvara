@@ -1,8 +1,8 @@
-# SlotLock — Lecture-Hall Room Register
+# Dvara — Lecture-Hall Room Register
 
 > Built for **Lambda Hackathon (Elan & nVision, IIT Hyderabad)** — *Theme: "Beyond the Group Chat: replacing the campus workflows that run on WhatsApp groups and Google Forms."*
 
-SlotLock replaces paper forms, email chains, and WhatsApp follow-ups for **booking a lecture-hall classroom for a club or student event — from request through faculty approval, key pickup at Security Desk, and room-condition return**.
+Dvara replaces paper forms, email chains, and WhatsApp follow-ups for **booking a lecture-hall classroom for a club or student event — from request through faculty approval, key pickup at Security Desk, and room-condition return**.
 
 | Desktop room register (1366 px) | Student key-tag pass (360 px) | Public door sign (`/room/LH-3`) |
 | :---: | :---: | :---: |
@@ -95,8 +95,8 @@ No strike is issued on `Fine` returns, cancellations, faculty rejections, approv
 ## 6. Local Setup (Fresh Clone)
 
 ```bash
-git clone <your-repo-url>
-cd slotlock
+git clone https://github.com/VaishnaviPatil-gif/Dvara.git
+cd Dvara
 cp .env.example .env.local   # Set DATABASE_URL (Neon/Supabase/Docker), SESSION_SECRET, DEMO_MODE=true
 npm install
 npm run db:setup             # Applies schema.sql + 7-room relative-to-now seed.sql
