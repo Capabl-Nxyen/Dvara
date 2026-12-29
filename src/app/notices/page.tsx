@@ -143,11 +143,11 @@ export default function NoticesPage() {
                     >
                       {kindLabel(n.kind)}
                     </span>
-                    <span className={unread ? "font-semibold text-brass" : "text-board/65"}>
+                    <span className={unread ? "font-semibold text-brass" : "text-board/75"}>
                       {unread ? "Unread" : "Read"}
                     </span>
                   </span>
-                  <span className="text-board/65 tabular">
+                  <span className="text-board/75 tabular">
                     {dateStr}, {timeStr}
                   </span>
                 </div>

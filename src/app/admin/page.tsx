@@ -474,7 +474,7 @@ export default function AdminPage() {
                     </div>
                     <p className="text-[15px] text-board/80">{s.reason}</p>
                     {s.clearedAt ? (
-                      <p className="text-[13px] text-board/65">
+                      <p className="text-[13px] text-board/75">
                         Cleared by {s.clearedByName ?? "Admin"}: {s.clearReason}
                       </p>
                     ) : (
@@ -625,7 +625,7 @@ export default function AdminPage() {
               <div key={l.id} className="p-3.5 text-[15px] space-y-0.5">
                 <div className="flex flex-wrap items-baseline justify-between gap-2">
                   <span className="font-semibold text-board">{l.action}</span>
-                  <span className="text-[13px] text-board/65 tabular">
+                  <span className="text-[13px] text-board/75 tabular">
                     {formatIstDateLabel(todayIstDate(new Date(l.createdAt)))} · {l.actorName}
                   </span>
                 </div>
