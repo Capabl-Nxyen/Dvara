@@ -19,9 +19,9 @@ export function getPool(): Pool {
 
     globalThis.__slotlockPool = new Pool({
       connectionString,
-      max: 12,
+      max: 16,
       idleTimeoutMillis: 30_000,
-      connectionTimeoutMillis: 8_000,
+      connectionTimeoutMillis: 30_000,
       ssl: isLocal ? undefined : { rejectUnauthorized: false },
     });
   }
