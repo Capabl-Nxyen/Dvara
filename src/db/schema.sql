@@ -6,6 +6,7 @@ CREATE EXTENSION IF NOT EXISTS btree_gist;
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
 -- Fresh room-register schema resets prior demo tables safely ONLY when explicitly run via db:setup on branch rooms.
+DROP TABLE IF EXISTS demo_meta CASCADE;
 DROP TABLE IF EXISTS audit_logs CASCADE;
 DROP TABLE IF EXISTS strikes CASCADE;
 DROP TABLE IF EXISTS booking_allocations CASCADE;
@@ -188,3 +189,10 @@ CREATE TABLE audit_logs (
 
 CREATE INDEX idx_audit_created_at
   ON audit_logs (created_at DESC);
+
+-- 7. Tiny key-value table tracking last automatic daily demo reset (IST date)
+CREATE TABLE demo_meta (
+  key        TEXT PRIMARY KEY,
+  value      TEXT NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
