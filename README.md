@@ -64,27 +64,59 @@ Modelled on the real **Form for Room booking** workflow: student, roll number, d
 
 ---
 
-## 5. Local Setup & Verification
+## 5. Strike Rules
+
+Exactly **3 events** issue a strike (visible on the student's pass with reason and desk note):
+1. **No-show** — approved booking whose key is not picked up within 20 min of start.
+2. **Not cleaned** — key returned with room condition `Not cleaned`.
+3. **Damaged** — key returned with room condition `Damaged`.
+
+No strike is issued on `Fine` returns, cancellations, faculty rejections, approval expiry, maintenance displacement, or wrong-code lockouts. **3 uncleared strikes in 30 days** pause new requests for **7 days after the 3rd (latest) strike**. Admin can clear a strike with a reason (audit-logged).
+
+---
+
+## 6. Local Setup (Fresh Clone)
 
 ```bash
-cp .env.example .env.local   # Set DATABASE_URL (Neon/Supabase/Docker), DEMO_MODE=true
+git clone <your-repo-url>
+cd slotlock
+cp .env.example .env.local   # Set DATABASE_URL (Neon/Supabase/Docker), SESSION_SECRET, DEMO_MODE=true
 npm install
-npm run db:setup             # Applies schema.sql + 7-room seed.sql
-npm run dev                  # Open http://localhost:3005
+npm run db:setup             # Applies schema.sql + 7-room relative-to-now seed.sql
+npm run dev                  # Open http://localhost:3000 (or add -p 3005)
 ```
+
+*(Note: in `DEMO_MODE=true`, the first request of a new IST day automatically refreshes demo fixtures under an advisory lock. `POST /api/admin/reset-demo` always requires `DEMO_MODE=true` AND an admin session.)*
 
 ### Tests
 ```bash
-# Pure unit tests (cost estimate, state machine, key windows, strike guardrails)
+# Pure unit tests (cost estimate, state machine, key windows, hold expiry, strike guardrails)
 npx tsx --test tests/unit.test.mjs
 
-# Live concurrency & guardrail integration tests (quota race, overlap race, no-show, reset gate)
+# Live concurrency & guardrail tests (quota race, overlap race, no-show, reset gate)
 BASE_URL=http://localhost:3005 node scripts/test-concurrency.mjs
+
+# Full 11-step HTTP workflow walkthrough (SQL shifts time inside test script only)
+BASE_URL=http://localhost:3005 node scripts/walk-workflow.mjs
 ```
 
 ---
 
-## 6. Open-Source Credits & AI Tool Disclosure
+## 7. Credits & AI Tools Used
 
-- **Open-source libraries:** Next.js (MIT), React (MIT), Tailwind CSS (MIT), `pg` (MIT), Zod (MIT), Lucide React (ISC), PostgreSQL + `btree_gist` (PostgreSQL License), Atkinson Hyperlegible Next font (SIL OFL).
-- **AI disclosure:** Built with assistance from Google Antigravity (Gemini) for scaffolding, schema/API/UI implementation, tests, and documentation drafts. All invariants are enforced deterministically in PostgreSQL and verified via unit and live integration tests.
+### Libraries & Font
+- **Next.js 15.5.31** (MIT) — App Router, route handlers, `next/font`
+- **React 19.1 / React DOM 19.1** (MIT)
+- **pg (`node-postgres`)** (MIT) — PostgreSQL driver & transactions
+- **Zod** (MIT) — request payload validation
+- **Lucide React** (ISC) — icon package
+- **Tailwind CSS v4 / `@tailwindcss/postcss`** (MIT)
+- **TypeScript 5.9**, **tsx 4.20**, `@types/node`, `@types/pg`, `@types/react`, `@types/react-dom` (MIT / Apache-2.0)
+- **PostgreSQL 15+ & `btree_gist`** (PostgreSQL License)
+- **Atkinson Hyperlegible Next** font by Braille Institute (SIL Open Font License 1.1)
+
+### AI Tools Used
+- **Google Antigravity (Gemini Helium)** — generated and refined the application code, PostgreSQL schema, API routes, mobile-first UI, unit/integration test scripts, and documentation drafts.
+- **Claude** — used for planning and review prompts.
+
+All database invariants, concurrency guarantees, and workflow rules are enforced deterministically in PostgreSQL/TypeScript and verified via automated unit tests, live concurrency tests, and the 11-step HTTP walkthrough.
