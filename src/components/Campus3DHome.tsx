@@ -1178,20 +1178,14 @@ export function Campus3DHome() {
                     ref={ttNumRef}
                     className="hidden inline-flex items-center justify-center w-5 h-5 rounded-full bg-[#0B132B] text-white text-[10px] font-bold shrink-0"
                   />
-                  <div ref={ttNameRef} className="text-[13px] font-bold text-[#0B132B] leading-snug">
-                    Building Name
-                  </div>
+                  <div ref={ttNameRef} className="text-[13px] font-bold text-[#0B132B] leading-snug" />
                 </div>
                 <div className="flex items-center justify-between gap-2 mt-2">
                   <span
                     ref={ttZoneRef}
                     className="text-[10px] font-bold uppercase tracking-wider text-[#475569]"
-                  >
-                    Zone
-                  </span>
-                  <span ref={ttStatusRef} className="text-[10.5px] font-bold px-2 py-0.5 rounded">
-                    4 / 6 Free
-                  </span>
+                  />
+                  <span ref={ttStatusRef} className="text-[10.5px] font-bold px-2 py-0.5 rounded" />
                 </div>
                 <div className="mt-2 pt-2 border-t border-[#E2E8F0] text-[10.5px] font-semibold text-[#475569]">
                   Click to focus on map · Sign in to book
@@ -1283,7 +1277,7 @@ export function Campus3DHome() {
               <div className="px-4 py-3 bg-[#0B132B] text-white flex items-center justify-between">
                 <div>
                   <p className="font-mono text-[10.5px] uppercase tracking-wider text-[#CCFBF1]">
-                    Live Geospatial Feed
+                    Campus blocks
                   </p>
                   <h3 className="text-[14px] font-bold">15 Mapped Campus Blocks</h3>
                 </div>
@@ -1726,7 +1720,7 @@ export function Campus3DHome() {
 
           {/* Bottom Strip */}
           <div className="mt-10 flex flex-col gap-3 border-t border-white/10 pt-6 text-xs text-slate-400 sm:flex-row sm:items-center sm:justify-between">
-            <p>IIT Hyderabad · Kandi Campus · Estate &amp; Security Office</p>
+            <p>IIT Hyderabad · Kandi Campus</p>
             <p className="font-mono uppercase tracking-wider">
               HACKATHON PROTOTYPE · DEMO ACCOUNTS AVAILABLE ON LOGIN
             </p>
