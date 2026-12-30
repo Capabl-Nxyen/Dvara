@@ -496,12 +496,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   >
                     Rules
                   </Link>
-                  <Link
-                    href="/scan"
-                    className="text-[12px] font-bold uppercase tracking-wider text-[#0B132B]/80 hover:text-[#E84A27] transition-colors whitespace-nowrap"
-                  >
-                    Scan QR
-                  </Link>
                 </nav>
 
                 <div className="flex items-center gap-2 shrink-0">
@@ -544,12 +538,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 className="min-h-[40px] inline-flex items-center text-[11px] font-bold uppercase tracking-wider text-[#0B132B]/80 whitespace-nowrap shrink-0"
               >
                 Rules
-              </Link>
-              <Link
-                href="/scan"
-                className="min-h-[40px] inline-flex items-center text-[11px] font-bold uppercase tracking-wider text-[#0B132B]/80 whitespace-nowrap shrink-0"
-              >
-                Scan QR
               </Link>
             </nav>
           </header>
