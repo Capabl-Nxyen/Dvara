@@ -1102,14 +1102,8 @@ export function Campus3DHome() {
         />
 
         <div className="relative z-10 max-w-3xl mx-auto w-full text-center flex flex-col items-center">
-          {/* Minimal Institutional Badge */}
-          <div className="inline-flex items-center gap-2.5 px-4 py-1.5 rounded-full border border-white/35 bg-[#0B132B]/70 backdrop-blur-sm text-[11px] font-mono font-bold uppercase tracking-widest text-white shadow-md">
-            <span className="w-1.5 h-1.5 rounded-full bg-[#FB923C]" aria-hidden="true" />
-            <span>IIT HYDERABAD · KANDI CAMPUS</span>
-          </div>
-
           {/* Massive Centered Wordmark */}
-          <h1 className="mt-5 text-6xl sm:text-8xl font-black tracking-tight text-white leading-none [text-shadow:0_4px_28px_rgba(11,19,43,0.85)]">
+          <h1 className="text-6xl sm:text-8xl font-black tracking-tight text-white leading-none [text-shadow:0_4px_28px_rgba(11,19,43,0.85)]">
             Dvara<span className="text-[#FB923C]">.</span>
           </h1>
 
