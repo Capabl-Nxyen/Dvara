@@ -222,15 +222,19 @@ async function main() {
   }
   console.log(`PASS: 8-way overlap race -> 1x201 + 7x409, 0x500`);
 
-  // 3. No-show lazy release + automatic strike
+  // 3. No-show lazy release + automatic strike (assert final status + strike count, not which sweep flipped it)
   const strikesBefore = (await req("GET", "/api/strikes", undefined, studentCookie)).body.standing.activeStrikeCount;
   const seeded = await req("POST", "/api/lab/seed-edge", { scenario: "no_show_ready" }, adminCookie);
-  const sweep = await req("POST", "/api/admin/sweep", undefined, adminCookie);
+  const seededId = seeded.body.booking.id;
+  await req("POST", "/api/admin/sweep", undefined, adminCookie);
+  const bookingAfter = await req("GET", `/api/bookings/${seededId}`, undefined, adminCookie);
   const strikesAfter = (await req("GET", "/api/strikes", undefined, studentCookie)).body.standing.activeStrikeCount;
-  if (!sweep.body.noShowIds?.includes(seeded.body.booking.id) || strikesAfter !== strikesBefore + 1) {
-    throw new Error(`No-show sweep failed: ${JSON.stringify({ sweep: sweep.body, strikesBefore, strikesAfter })}`);
+  if (bookingAfter.body.booking?.status !== "no_show" || strikesAfter !== strikesBefore + 1) {
+    throw new Error(
+      `No-show sweep failed: ${JSON.stringify({ status: bookingAfter.body.booking?.status, strikesBefore, strikesAfter })}`
+    );
   }
-  console.log(`PASS: No-show lazy release freed slot & issued 1 strike (${strikesBefore} -> ${strikesAfter})`);
+  console.log(`PASS: No-show lazy release freed slot (status=no_show) & issued 1 strike (${strikesBefore} -> ${strikesAfter})`);
 
   // Clean up back to seeded state
   await req("POST", "/api/admin/reset-demo", undefined, adminCookie);

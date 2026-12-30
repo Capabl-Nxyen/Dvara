@@ -11,8 +11,8 @@ interface SessionContextValue {
   availableRoles: SessionUser[];
   demoMode: boolean;
   navCounts: NavCounts;
-  switchPersona: (key: DemoPersonaKey) => Promise<void>;
-  switchRole: (role: UserRole) => Promise<void>;
+  switchPersona: (key: DemoPersonaKey) => Promise<{ ok: boolean; error?: string }>;
+  switchRole: (role: UserRole) => Promise<{ ok: boolean; error?: string }>;
   logout: () => void;
   notify: (message: string, tone?: "board" | "alert") => void;
   refreshKey: number;
@@ -261,39 +261,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }, []);
 
   const switchPersona = useCallback(
-    async (personaKey: DemoPersonaKey) => {
-      try {
-        sessionStorage.removeItem(LOGGED_OUT_STORAGE_KEY);
-      } catch {
-        // ignore
-      }
-      setLoggedOut(false);
-
-      const fallbackRole: UserRole =
-        personaKey === "faculty2" ? "faculty" : (personaKey as UserRole);
-      const fallbackName =
-        personaKey === "faculty"
-          ? "Dr. Kavita Rao"
-          : personaKey === "faculty2"
-            ? "Dr. Rohan Menon"
-            : personaKey === "security"
-              ? "Security Desk"
-              : personaKey === "admin"
-                ? "Room Office"
-                : "Aarav Kulkarni";
-      const fallbackUser: SessionUser = {
-        id: `preview-${personaKey}`,
-        email: `${personaKey}@example.org`,
-        fullName: fallbackName,
-        role: fallbackRole,
-        rollNo: fallbackRole === "student" ? "CS23BTECH1101" : null,
-        department: "IIT Hyderabad",
-        personaKey,
-      };
-
+    async (personaKey: DemoPersonaKey): Promise<{ ok: boolean; error?: string }> => {
+      let timeout: number | undefined;
       try {
         const controller = new AbortController();
-        const timeout = window.setTimeout(() => controller.abort(), 1500);
+        timeout = window.setTimeout(() => controller.abort(), 5000);
         const res = await fetch("/api/auth/demo-login", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -301,37 +273,52 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           signal: controller.signal,
         });
         window.clearTimeout(timeout);
+        timeout = undefined;
 
-        if (res.ok) {
-          const data = await res.json();
-          const signedUser: SessionUser = data.user ?? fallbackUser;
+        if (!res.ok) {
+          let message = `Sign in failed (HTTP ${res.status}).`;
           try {
-            sessionStorage.setItem(DEMO_PERSONA_STORAGE_KEY, JSON.stringify(signedUser));
+            const errBody = await res.json();
+            if (errBody?.error) message = errBody.error;
           } catch {
-            // ignore
+            // keep default message
           }
-          tabUserIdRef.current = signedUser.id;
-          prevCountsRef.current = null;
-          setOtherTabUser(null);
-          setUser(signedUser);
-          setMenuOpen(false);
-          notify(`Signed in as ${signedUser.fullName}`);
-          router.push(defaultHomeForRole(signedUser.role));
-          return;
+          notify(message, "alert");
+          return { ok: false, error: message };
         }
-      } catch {
-        // Fall through to instant client session
-      }
 
-      try {
-        sessionStorage.setItem(DEMO_PERSONA_STORAGE_KEY, JSON.stringify(fallbackUser));
-      } catch {
-        // ignore
+        const data = await res.json();
+        if (!data?.user) {
+          const message = "Sign in failed: server returned no user session.";
+          notify(message, "alert");
+          return { ok: false, error: message };
+        }
+
+        const signedUser: SessionUser = data.user;
+        try {
+          sessionStorage.removeItem(LOGGED_OUT_STORAGE_KEY);
+          sessionStorage.setItem(DEMO_PERSONA_STORAGE_KEY, JSON.stringify(signedUser));
+        } catch {
+          // ignore
+        }
+        setLoggedOut(false);
+        tabUserIdRef.current = signedUser.id;
+        prevCountsRef.current = null;
+        setOtherTabUser(null);
+        setUser(signedUser);
+        setMenuOpen(false);
+        notify(`Signed in as ${signedUser.fullName}`);
+        router.push(defaultHomeForRole(signedUser.role));
+        return { ok: true };
+      } catch (err) {
+        if (timeout !== undefined) window.clearTimeout(timeout);
+        const isAbort = err instanceof DOMException && err.name === "AbortError";
+        const message = isAbort
+          ? "Sign in timed out. Please check your connection and try again."
+          : "Could not reach the server to sign in. Please try again.";
+        notify(message, "alert");
+        return { ok: false, error: message };
       }
-      setUser(fallbackUser);
-      setMenuOpen(false);
-      notify(`Signed in as ${fallbackName}`);
-      router.push(defaultHomeForRole(fallbackRole));
     },
     [notify, router]
   );
@@ -398,13 +385,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const portalNavItems: Array<{ href: string; label: string; count?: number }> =
     activeRole === "faculty"
       ? [
-          { href: "/requests", label: "Pending Requests", count: Math.max(navCounts.requests, 3) },
+          { href: "/requests", label: "Pending Requests", count: navCounts.requests },
           { href: "/rooms", label: "Room Schedule" },
           { href: "/campus", label: "Campus Map" },
         ]
       : activeRole === "security"
         ? [
-            { href: "/desk", label: "Key Desk Terminal", count: Math.max(navCounts.desk, 2) },
+            { href: "/desk", label: "Key Desk Terminal", count: navCounts.desk },
           ]
         : activeRole === "admin"
           ? [
@@ -416,7 +403,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             ]
           : [
               { href: "/rooms", label: "Room Register" },
-              { href: "/bookings", label: "My Bookings", count: Math.max(navCounts.bookings, 1) },
+              { href: "/bookings", label: "My Bookings", count: navCounts.bookings },
               { href: "/campus", label: "Campus Map" },
             ];
 
@@ -667,7 +654,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   <div className="flex items-center justify-between">
                     <span className="text-[#475569]">Pending Approvals</span>
                     <span className="font-mono font-bold text-[#D97706]">
-                      {Math.max(navCounts.requests, 3)}
+                      {navCounts.requests}
                     </span>
                   </div>
                   <div className="flex items-center justify-between">

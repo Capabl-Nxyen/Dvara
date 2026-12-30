@@ -101,7 +101,10 @@ export default function LoginPage() {
     setError(null);
     setSubmitting(true);
     try {
-      await switchPersona(active.personaKey);
+      const result = await switchPersona(active.personaKey);
+      if (!result.ok) {
+        setError(result.error ?? "Sign in failed. Please try again.");
+      }
     } finally {
       setSubmitting(false);
     }
@@ -278,9 +281,19 @@ export default function LoginPage() {
               {error && (
                 <div
                   role="alert"
-                  className="p-3 rounded-md border border-[#B42318]/40 bg-[#FEF3F2] text-[12.5px] font-medium text-[#B42318]"
+                  className="p-3 rounded-md border border-[#B42318]/40 bg-[#FEF3F2] text-[12.5px] font-medium text-[#B42318] flex items-center justify-between gap-3"
                 >
-                  {error}
+                  <span>{error}</span>
+                  {email.trim() && personaName.trim() && idCode.trim() && (
+                    <button
+                      type="button"
+                      disabled={submitting}
+                      onClick={() => void handleSignIn()}
+                      className="shrink-0 px-2.5 py-1 rounded border border-[#B42318] bg-white hover:bg-[#FEE4E2] text-[12px] font-bold text-[#B42318] cursor-pointer disabled:opacity-60"
+                    >
+                      Retry
+                    </button>
+                  )}
                 </div>
               )}
 

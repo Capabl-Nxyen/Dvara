@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useSession } from "@/components/AppShell";
-import { loadLocalDemoBookings } from "@/lib/iith-rooms-data";
 import { formatIstDateLabel, formatIstRange12, formatTimeRemaining, todayIstDate } from "@/lib/time";
 import type { BookingView } from "@/lib/types";
 
@@ -25,100 +24,68 @@ interface DecidedRequestItem extends FacultyRequestItem {
   decidedAtLabel: string;
 }
 
-const SEEDED_FACULTY_QUEUE: FacultyRequestItem[] = [
-  {
-    id: "fac-q-1",
-    building: "Convention Centre (CCE)",
-    roomName: "Seminar Room 2",
-    dateStr: "Today",
-    timeRange: "6:00 pm – 8:00 pm",
-    studentName: "Riya Sharma",
-    clubOrDept: "Robotics Club · EE23BTECH1109",
-    purpose: "ROS2 Autonomous Navigation & Sensor Fusion Build",
-    expiresInLabel: "18m",
-  },
-  {
-    id: "fac-q-2",
-    building: "Lecture Hall Complex (LHC)",
-    roomName: "LH-2",
-    dateStr: "Today",
-    timeRange: "4:00 pm – 6:00 pm",
-    studentName: "Aarav Kulkarni",
-    clubOrDept: "Lambda Coding Club · CS23BTECH1101",
-    purpose: "Hackathon Team Formation & Systems Architecture Prep",
-    expiresInLabel: "24m",
-  },
-  {
-    id: "fac-q-3",
-    building: "Convention Centre (CCE)",
-    roomName: "Auditorium 1",
-    dateStr: "Tomorrow",
-    timeRange: "5:00 pm – 7:00 pm",
-    studentName: "Kabir Verma",
-    clubOrDept: "Design & Photography Club · BD23BDES1104",
-    purpose: "Annual Campus Portfolio Critique & Showcase",
-    expiresInLabel: "29m",
-  },
-];
-
 export function FacultyApprovalQueue() {
-  const { notify } = useSession();
+  const { notify, bumpRefresh } = useSession();
   const [activeTab, setActiveTab] = useState<"pending" | "decided">("pending");
-  const [pending, setPending] = useState<FacultyRequestItem[]>(SEEDED_FACULTY_QUEUE);
+  const [pending, setPending] = useState<FacultyRequestItem[]>([]);
   const [decided, setDecided] = useState<DecidedRequestItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [rejectingId, setRejectingId] = useState<string | null>(null);
   const [rejectReason, setRejectReason] = useState("");
 
   const loadQueue = useCallback(async () => {
+    setLoading(true);
+    setLoadError(null);
+    let timeout: number | undefined;
     try {
       const controller = new AbortController();
-      const timeout = window.setTimeout(() => controller.abort(), 1200);
+      timeout = window.setTimeout(() => controller.abort(), 5000);
       const res = await fetch("/api/bookings?facultyInbox=true", {
         cache: "no-store",
         signal: controller.signal,
       });
       window.clearTimeout(timeout);
-      if (res.ok) {
-        const data = await res.json();
-        const bookings: BookingView[] = Array.isArray(data.bookings) ? data.bookings : [];
-        if (bookings.length > 0) {
-          setPending(
-            bookings.map((b) => ({
-              id: b.id,
-              building: b.roomLocation,
-              roomName: b.roomName,
-              dateStr: formatIstDateLabel(todayIstDate(new Date(b.startsAt))),
-              timeRange: formatIstRange12(b.startsAt, b.endsAt),
-              studentName: b.userName,
-              clubOrDept: `${b.department}${b.rollNo ? ` · ${b.rollNo}` : ""}`,
-              purpose: b.purpose,
-              expiresInLabel: b.holdExpiresAt ? formatTimeRemaining(b.holdExpiresAt) : "18m",
-            }))
-          );
-          return;
+      timeout = undefined;
+      if (!res.ok) {
+        let message = `Could not load approval queue (HTTP ${res.status}).`;
+        try {
+          const errBody = await res.json();
+          if (errBody?.error) message = errBody.error;
+        } catch {
+          // keep default message
         }
+        setPending([]);
+        setLoadError(message);
+        return;
       }
-    } catch {
-      // Offline fallback below
+      const data = await res.json();
+      const bookings: BookingView[] = Array.isArray(data.bookings) ? data.bookings : [];
+      setPending(
+        bookings.map((b) => ({
+          id: b.id,
+          building: b.roomLocation,
+          roomName: b.roomName,
+          dateStr: formatIstDateLabel(todayIstDate(new Date(b.startsAt))),
+          timeRange: formatIstRange12(b.startsAt, b.endsAt),
+          studentName: b.userName,
+          clubOrDept: `${b.department}${b.rollNo ? ` · ${b.rollNo}` : ""}`,
+          purpose: b.purpose,
+          expiresInLabel: b.holdExpiresAt ? formatTimeRemaining(b.holdExpiresAt) : "—",
+        }))
+      );
+    } catch (err) {
+      if (timeout !== undefined) window.clearTimeout(timeout);
+      const isAbort = err instanceof DOMException && err.name === "AbortError";
+      setPending([]);
+      setLoadError(
+        isAbort
+          ? "Approval queue request timed out. Please try again."
+          : "Could not reach the server to load pending requests."
+      );
+    } finally {
+      setLoading(false);
     }
-
-    const localHeld = loadLocalDemoBookings(todayIstDate()).filter((b) => b.status === "held");
-    const mappedLocal: FacultyRequestItem[] = localHeld.map((b) => ({
-      id: b.id,
-      building: b.roomLocation,
-      roomName: b.roomName,
-      dateStr: formatIstDateLabel(todayIstDate(new Date(b.startsAt))),
-      timeRange: formatIstRange12(b.startsAt, b.endsAt),
-      studentName: b.userName,
-      clubOrDept: `${b.department}${b.rollNo ? ` · ${b.rollNo}` : ""}`,
-      purpose: b.purpose,
-      expiresInLabel: b.holdExpiresAt ? formatTimeRemaining(b.holdExpiresAt) : "18m",
-    }));
-
-    setPending([
-      ...mappedLocal,
-      ...SEEDED_FACULTY_QUEUE.filter((s) => !mappedLocal.some((m) => m.id === s.id)),
-    ]);
   }, []);
 
   useEffect(() => {
@@ -126,81 +93,69 @@ export function FacultyApprovalQueue() {
   }, [loadQueue]);
 
   const handleApprove = async (item: FacultyRequestItem) => {
-    let generatedCode = String(Math.floor(100000 + Math.random() * 900000));
     try {
       const res = await fetch(`/api/bookings/${item.id}/decision`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ decision: "approve" }),
       });
-      if (res.ok) {
-        const data = await res.json();
-        if (data.booking?.keyCode) {
-          generatedCode = data.booking.keyCode;
-        }
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        notify(data?.error ?? `Could not approve ${item.roomName} (HTTP ${res.status}).`, "alert");
+        return;
       }
-    } catch {
-      // Ignore offline error
-    }
-
-    try {
-      const existing = loadLocalDemoBookings(todayIstDate());
-      const updated = existing.map((b) =>
-        b.id === item.id ? { ...b, status: "confirmed" as const, keyCode: generatedCode } : b
+      const issuedCode = data.booking?.keyCode;
+      setPending((prev) => prev.filter((q) => q.id !== item.id));
+      setDecided((prev) => [
+        {
+          ...item,
+          decision: "approved",
+          keyCode: issuedCode,
+          decidedAtLabel: "Just now",
+        },
+        ...prev,
+      ]);
+      bumpRefresh();
+      notify(
+        issuedCode
+          ? `Approved ${item.roomName} — 6-digit guard code ${issuedCode} issued`
+          : `Approved ${item.roomName}`
       );
-      localStorage.setItem("dvara_demo_bookings", JSON.stringify(updated));
     } catch {
-      // ignore
+      notify("Could not reach the server to approve this request.", "alert");
     }
-
-    setPending((prev) => prev.filter((q) => q.id !== item.id));
-    setDecided((prev) => [
-      {
-        ...item,
-        decision: "approved",
-        keyCode: generatedCode,
-        decidedAtLabel: "Just now",
-      },
-      ...prev,
-    ]);
-    notify(`Approved ${item.roomName} — 6-digit guard code ${generatedCode} issued`);
   };
 
   const handleReject = async (item: FacultyRequestItem) => {
     const reason = rejectReason.trim() || "Schedule conflict";
     try {
-      await fetch(`/api/bookings/${item.id}/decision`, {
+      const res = await fetch(`/api/bookings/${item.id}/decision`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ decision: "reject", reason }),
       });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        notify(data?.error ?? `Could not reject ${item.roomName} (HTTP ${res.status}).`, "alert");
+        return;
+      }
+      setPending((prev) => prev.filter((q) => q.id !== item.id));
+      setDecided((prev) => [
+        {
+          ...item,
+          decision: "rejected",
+          reason,
+          decidedAtLabel: "Just now",
+        },
+        ...prev,
+      ]);
+      setRejectingId(null);
+      setRejectReason("");
+      bumpRefresh();
+      notify(`Rejected ${item.roomName}`);
     } catch {
-      // Ignore offline error
+      notify("Could not reach the server to reject this request.", "alert");
     }
-
-    try {
-      const existing = loadLocalDemoBookings(todayIstDate());
-      const updated = existing.map((b) =>
-        b.id === item.id ? { ...b, status: "rejected" as const, decisionReason: reason } : b
-      );
-      localStorage.setItem("dvara_demo_bookings", JSON.stringify(updated));
-    } catch {
-      // ignore
-    }
-
-    setPending((prev) => prev.filter((q) => q.id !== item.id));
-    setDecided((prev) => [
-      {
-        ...item,
-        decision: "rejected",
-        reason,
-        decidedAtLabel: "Just now",
-      },
-      ...prev,
-    ]);
-    setRejectingId(null);
-    setRejectReason("");
-    notify(`Rejected ${item.roomName}`);
   };
 
   return (
@@ -244,7 +199,22 @@ export function FacultyApprovalQueue() {
       </div>
 
       {activeTab === "pending" ? (
-        pending.length === 0 ? (
+        loading ? (
+          <div className="bg-white border border-[#E2E8F0] rounded-xl p-8 text-center">
+            <p className="text-[14px] text-[#475569]">Loading pending requests…</p>
+          </div>
+        ) : loadError ? (
+          <div role="alert" className="bg-[#FEF3F2] border border-[#B42318]/40 rounded-xl p-6 text-center space-y-3">
+            <p className="text-[15px] font-bold text-[#B42318]">{loadError}</p>
+            <button
+              type="button"
+              onClick={() => void loadQueue()}
+              className="px-4 py-2 rounded-md border border-[#B42318] bg-white hover:bg-[#FEE4E2] text-[13px] font-bold text-[#B42318] cursor-pointer"
+            >
+              Retry
+            </button>
+          </div>
+        ) : pending.length === 0 ? (
           <div className="bg-white border border-[#E2E8F0] rounded-xl p-8 text-center">
             <p className="text-[16px] font-bold text-[#0B132B]">All caught up</p>
             <p className="text-[13.5px] text-[#475569] mt-1">
