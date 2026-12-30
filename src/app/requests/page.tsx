@@ -22,32 +22,53 @@ function RequestsInboxInner() {
 
   const canReview = user?.role === "faculty" || user?.role === "admin";
 
-  const loadInbox = useCallback(async () => {
+  const loadInbox = useCallback(async (silent = false) => {
     if (!canReview) {
       setLoading(false);
       return;
     }
-    setLoading(true);
-    setError(null);
+    if (!silent) {
+      setLoading(true);
+      setError(null);
+    }
     try {
-      const res = await fetch("/api/bookings?facultyInbox=true");
+      const res = await fetch("/api/bookings?facultyInbox=true", { cache: "no-store" });
       if (!res.ok) {
-        const d = await res.json().catch(() => ({}));
-        setError(d.error ?? `Could not load requests (HTTP ${res.status}).`);
+        if (!silent) {
+          const d = await res.json().catch(() => ({}));
+          setError(d.error ?? `Could not load requests (HTTP ${res.status}).`);
+        }
         return;
       }
       const data = await res.json();
-      setRequests(Array.isArray(data.bookings) ? data.bookings : []);
+      const incoming: BookingView[] = Array.isArray(data.bookings) ? data.bookings : [];
+      setRequests((prev) => {
+        if (silent && incoming.length > prev.length) {
+          notify("New room request received");
+        }
+        return incoming;
+      });
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not load requests.");
+      if (!silent) {
+        setError(err instanceof Error ? err.message : "Could not load requests.");
+      }
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
-  }, [canReview]);
+  }, [canReview, notify]);
 
   useEffect(() => {
-    void loadInbox();
+    void loadInbox(false);
   }, [loadInbox, refreshKey]);
+
+  // Fast 3-second live sync so faculty sees new student requests almost instantly
+  useEffect(() => {
+    if (!canReview) return;
+    const id = window.setInterval(() => {
+      if (!document.hidden) void loadInbox(true);
+    }, 3_000);
+    return () => window.clearInterval(id);
+  }, [canReview, loadInbox]);
 
   async function decide(id: string, decision: "approve" | "reject", reason?: string) {
     setBusyId(id);

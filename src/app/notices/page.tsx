@@ -37,29 +37,43 @@ export default function NoticesPage() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const loadNotices = useCallback(async () => {
-    setLoading(true);
-    setError(null);
+  const loadNotices = useCallback(async (silent = false) => {
+    if (!silent) {
+      setLoading(true);
+      setError(null);
+    }
     try {
-      const res = await fetch("/api/notices");
+      const res = await fetch("/api/notices", { cache: "no-store" });
       if (!res.ok) {
-        const d = await res.json().catch(() => ({}));
-        setError(d.error ?? `Could not load notices (HTTP ${res.status}).`);
+        if (!silent) {
+          const d = await res.json().catch(() => ({}));
+          setError(d.error ?? `Could not load notices (HTTP ${res.status}).`);
+        }
         return;
       }
       const data = await res.json();
       setNotices(Array.isArray(data.notices) ? data.notices : []);
       setUnreadCount(typeof data.unreadCount === "number" ? data.unreadCount : 0);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not load notices.");
+      if (!silent) {
+        setError(err instanceof Error ? err.message : "Could not load notices.");
+      }
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    void loadNotices();
+    void loadNotices(false);
   }, [loadNotices, refreshKey]);
+
+  // Fast 3-second silent refresh while visible so notices arrive immediately
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      if (!document.hidden) void loadNotices(true);
+    }, 3_000);
+    return () => window.clearInterval(id);
+  }, [loadNotices]);
 
   async function openNotice(n: NoticeView) {
     if (!n.readAt) {

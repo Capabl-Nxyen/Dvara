@@ -59,17 +59,21 @@ function MyBookingsInner() {
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
 
-  const loadData = useCallback(async () => {
-    setLoading(true);
-    setError(null);
+  const loadData = useCallback(async (silent = false) => {
+    if (!silent) {
+      setLoading(true);
+      setError(null);
+    }
     try {
       const [bRes, sRes] = await Promise.all([
-        fetch("/api/bookings?mine=true"),
-        fetch("/api/strikes"),
+        fetch("/api/bookings?mine=true", { cache: "no-store" }),
+        fetch("/api/strikes", { cache: "no-store" }),
       ]);
       if (!bRes.ok) {
-        const d = await bRes.json().catch(() => ({}));
-        setError(d.error ?? `Could not load bookings (HTTP ${bRes.status}).`);
+        if (!silent) {
+          const d = await bRes.json().catch(() => ({}));
+          setError(d.error ?? `Could not load bookings (HTTP ${bRes.status}).`);
+        }
         return;
       }
       const b = await bRes.json();
@@ -79,15 +83,25 @@ function MyBookingsInner() {
         setStanding(s.standing ?? null);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not load bookings.");
+      if (!silent) {
+        setError(err instanceof Error ? err.message : "Could not load bookings.");
+      }
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    void loadData();
+    void loadData(false);
   }, [loadData, refreshKey]);
+
+  // Fast 4-second silent refresh while visible so approvals & key codes appear live
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      if (!document.hidden) void loadData(true);
+    }, 4_000);
+    return () => window.clearInterval(id);
+  }, [loadData]);
 
   async function handleCancel(bookingId: string) {
     setBusyId(bookingId);
