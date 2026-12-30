@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useSession } from "@/components/AppShell";
+import { loadLocalDemoBookings } from "@/lib/iith-rooms-data";
+import { todayIstDate } from "@/lib/time";
 import type { BookingView } from "@/lib/types";
 
 type DeskLang = "en" | "hi" | "te";
@@ -207,7 +209,25 @@ export default function SecurityDeskPage() {
       if (confirmed.length > 0) setReadyHandovers(confirmed);
       if (out.length > 0) setActiveKeysOut(out);
     } catch {
-      // Offline demo fallback active
+      // Offline demo fallback: merge localStorage bookings with seeded handovers
+      const local = loadLocalDemoBookings(todayIstDate());
+      const localConfirmed = local
+        .filter((b) => b.status === "confirmed" && b.keyCode)
+        .map((b) => ({
+          id: b.id,
+          code: b.keyCode as string,
+          studentName: b.userName,
+          rollNo: b.rollNo ?? "CS23BTECH1101",
+          roomName: b.roomName,
+          building: b.roomLocation,
+          timeSlot: new Date(b.startsAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+        }));
+      if (localConfirmed.length > 0) {
+        setReadyHandovers([
+          ...localConfirmed,
+          ...SEEDED_HANDOVERS.filter((s) => !localConfirmed.some((l) => l.code === s.code)),
+        ]);
+      }
     }
   }, []);
 
@@ -259,6 +279,18 @@ export default function SecurityDeskPage() {
       // Offline demo fallback
     }
 
+    try {
+      const existing = loadLocalDemoBookings(todayIstDate());
+      const updated = existing.map((b) =>
+        b.id === matchedHandover.id || b.keyCode === matchedHandover.code
+          ? { ...b, status: "key_out" as const, keyIssuedAt: new Date().toISOString() }
+          : b
+      );
+      localStorage.setItem("dvara_demo_bookings", JSON.stringify(updated));
+    } catch {
+      // ignore
+    }
+
     setHandedIds((prev) => [...prev, matchedHandover.id]);
     setActiveKeysOut((prev) => [
       {
@@ -286,6 +318,23 @@ export default function SecurityDeskPage() {
       });
     } catch {
       // Offline demo fallback
+    }
+
+    try {
+      const existing = loadLocalDemoBookings(todayIstDate());
+      const updated = existing.map((b) =>
+        b.id === item.id
+          ? {
+              ...b,
+              status: "returned" as const,
+              keyReturnedAt: new Date().toISOString(),
+              roomCondition: returnChoice === "clean" ? ("fine" as const) : ("not_cleaned" as const),
+            }
+          : b
+      );
+      localStorage.setItem("dvara_demo_bookings", JSON.stringify(updated));
+    } catch {
+      // ignore
     }
 
     setActiveKeysOut((prev) => prev.filter((k) => k.id !== item.id));
