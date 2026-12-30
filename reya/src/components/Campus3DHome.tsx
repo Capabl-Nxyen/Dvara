@@ -1091,30 +1091,34 @@ export function Campus3DHome() {
           preload="auto"
           className="absolute inset-0 h-full w-full object-cover object-center scale-[1.02]"
         />
-        {/* Soft balanced vignette so centered title & top navbar both read effortlessly */}
+        {/* Top/bottom edge vignette + focused center radial scrim so text pops while keeping the campus vivid */}
         <div
           aria-hidden="true"
-          className="absolute inset-0 bg-gradient-to-b from-[#0B132B]/55 via-[#0B132B]/40 to-[#0B132B]/70"
+          className="absolute inset-0 bg-gradient-to-b from-[#0B132B]/65 via-transparent to-[#0B132B]/65"
+        />
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 bg-[radial-gradient(ellipse_62%_50%_at_50%_52%,rgba(11,19,43,0.78)_0%,rgba(11,19,43,0.45)_55%,rgba(11,19,43,0.08)_100%)]"
         />
 
         <div className="relative z-10 max-w-3xl mx-auto w-full text-center flex flex-col items-center">
           {/* Minimal Institutional Badge */}
-          <div className="inline-flex items-center gap-2.5 px-3.5 py-1.5 rounded-full border border-white/30 bg-[#0B132B]/45 backdrop-blur-sm text-[11px] font-mono font-bold uppercase tracking-widest text-white">
+          <div className="inline-flex items-center gap-2.5 px-4 py-1.5 rounded-full border border-white/35 bg-[#0B132B]/70 backdrop-blur-sm text-[11px] font-mono font-bold uppercase tracking-widest text-white shadow-md">
             <span className="w-1.5 h-1.5 rounded-full bg-[#FB923C]" aria-hidden="true" />
             <span>IIT HYDERABAD · KANDI CAMPUS</span>
           </div>
 
           {/* Massive Centered Wordmark */}
-          <h1 className="mt-5 text-6xl sm:text-8xl font-black tracking-tight text-white leading-none drop-shadow-[0_4px_24px_rgba(11,19,43,0.45)]">
+          <h1 className="mt-5 text-6xl sm:text-8xl font-black tracking-tight text-white leading-none [text-shadow:0_4px_28px_rgba(11,19,43,0.85)]">
             Dvara<span className="text-[#FB923C]">.</span>
           </h1>
 
           {/* Short Motive */}
-          <p className="mt-4 text-xl sm:text-3xl font-bold tracking-tight text-white drop-shadow-[0_2px_12px_rgba(11,19,43,0.5)]">
+          <p className="mt-4 text-xl sm:text-3xl font-bold tracking-tight text-white [text-shadow:0_2px_18px_rgba(11,19,43,0.9)]">
             Every campus room. Tracked to the key.
           </p>
 
-          <p className="mt-3 text-[15px] sm:text-[17px] text-white/90 leading-relaxed max-w-xl drop-shadow-[0_1px_8px_rgba(11,19,43,0.55)]">
+          <p className="mt-3 text-[15px] sm:text-[17px] font-medium text-white leading-relaxed max-w-xl [text-shadow:0_2px_14px_rgba(11,19,43,0.95)]">
             Book classrooms without double-bookings, WhatsApp chases, or missing keys — from faculty approval to physical handover.
           </p>
 
@@ -1123,7 +1127,7 @@ export function Campus3DHome() {
             <button
               type="button"
               onClick={scrollToMap}
-              className="min-h-[48px] px-7 py-3 rounded-md bg-[#E84A27] hover:bg-[#d13f20] text-white text-[15px] font-bold inline-flex items-center justify-center gap-2 transition-colors shadow-lg cursor-pointer"
+              className="min-h-[48px] px-7 py-3 rounded-md bg-[#E84A27] hover:bg-[#d13f20] text-white text-[15px] font-bold inline-flex items-center justify-center gap-2 transition-colors shadow-xl cursor-pointer"
             >
               <span>Explore 3D Campus Map</span>
               <span aria-hidden="true">&darr;</span>
@@ -1131,7 +1135,7 @@ export function Campus3DHome() {
 
             <Link
               href="/rooms"
-              className="min-h-[48px] px-7 py-3 rounded-md border border-white/80 bg-[#0B132B]/25 hover:bg-white/15 backdrop-blur-xs text-white text-[15px] font-bold inline-flex items-center justify-center gap-2 transition-colors"
+              className="min-h-[48px] px-7 py-3 rounded-md border border-white/85 bg-[#0B132B]/60 hover:bg-[#0B132B]/80 backdrop-blur-sm text-white text-[15px] font-bold inline-flex items-center justify-center gap-2 transition-colors shadow-lg"
             >
               <span>Open Room Register</span>
               <span aria-hidden="true">&rarr;</span>
