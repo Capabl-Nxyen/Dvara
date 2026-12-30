@@ -8,6 +8,69 @@ import type { BookingView, RoomCondition } from "@/lib/types";
 
 const DIGITS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "Clear", "0", "Back"] as const;
 
+type DeskLang = "en" | "hi" | "te";
+
+const DESK_TEXT: Record<
+  DeskLang,
+  {
+    title: string;
+    subtitle: string;
+    giveKey: string;
+    takeBack: string;
+    codeLabel: string;
+    handoverConfirm: string;
+    keyGiven: string;
+    keyReturned: string;
+    fine: string;
+    notCleaned: string;
+    damaged: string;
+    condition: string;
+  }
+> = {
+  en: {
+    title: "Key desk",
+    subtitle: "Check ID card, verify room & student, enter 6-digit code.",
+    giveKey: "Give key",
+    takeBack: "Take key back",
+    codeLabel: "6-digit code",
+    handoverConfirm: "Hand over key to",
+    keyGiven: "Key given",
+    keyReturned: "Key taken back",
+    fine: "Fine",
+    notCleaned: "Not cleaned",
+    damaged: "Damaged",
+    condition: "Room condition",
+  },
+  hi: {
+    title: "चाबी डेस्क",
+    subtitle: "आईडी कार्ड देखें, कमरा और छात्र का नाम जांचें, 6-अंक का कोड डालें।",
+    giveKey: "चाबी दें",
+    takeBack: "चाबी वापस लें",
+    codeLabel: "6-अंक का कोड",
+    handoverConfirm: "चाबी किसे दें:",
+    keyGiven: "चाबी दे दी गई",
+    keyReturned: "चाबी वापस ली गई",
+    fine: "ठीक है",
+    notCleaned: "साफ़ नहीं",
+    damaged: "क्षतिग्रस्त",
+    condition: "कमरे की स्थिति",
+  },
+  te: {
+    title: "తాళం డెస్క్",
+    subtitle: "ఐడీ కార్డ్ చూడండి, గది మరియు విద్యార్థి పేరు తనిఖీ చేసి 6-అంకెల కోడ్ నమోదు చేయండి.",
+    giveKey: "తాళం ఇవ్వండి",
+    takeBack: "తాళం తిరిగి తీసుకోండి",
+    codeLabel: "6-అంకెల కోడ్",
+    handoverConfirm: "తాళం ఎవరికి ఇవ్వాలి:",
+    keyGiven: "తాళం ఇవ్వబడింది",
+    keyReturned: "తాళం తిరిగి తీసుకోబడింది",
+    fine: "బాగుంది",
+    notCleaned: "శుభ్రం లేదు",
+    damaged: "దెబ్బతింది",
+    condition: "గది పరిస్థితి",
+  },
+};
+
 function SecurityDeskInner() {
   const searchParams = useSearchParams();
   const focusId = searchParams.get("focus");
@@ -22,7 +85,11 @@ function SecurityDeskInner() {
   const [note, setNote] = useState("");
   const [errorText, setErrorText] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [lang, setLang] = useState<DeskLang>("en");
+  const [flash, setFlash] = useState<{ tone: "ok" | "err"; title: string; detail?: string } | null>(null);
   const [busy, setBusy] = useState(false);
+
+  const t = DESK_TEXT[lang];
 
   const canOperate = user?.role === "security" || user?.role === "admin";
 
@@ -88,13 +155,29 @@ function SecurityDeskInner() {
       });
       const data = await res.json();
       if (!res.ok) {
-        setErrorText(data.error ?? "Could not give key.");
+        const msg = data.error ?? "Could not give key.";
+        setErrorText(msg);
+        setFlash({
+          tone: "err",
+          title:
+            typeof data.remainingAttempts === "number" && data.remainingAttempts > 0
+              ? `Wrong code — ${data.remainingAttempts} ${data.remainingAttempts === 1 ? "try" : "tries"} left`
+              : data.code === "KEY_CODE_LOCKED"
+                ? "Code locked"
+                : "Could not give key",
+          detail: msg,
+        });
         setCode("");
         void loadDesk();
         return;
       }
       setCode("");
-      notify("Key given");
+      setFlash({
+        tone: "ok",
+        title: t.keyGiven,
+        detail: `${selected.roomName} · ${selected.userName}`,
+      });
+      notify(t.keyGiven);
       bumpRefresh();
       void loadDesk();
     } finally {
@@ -120,7 +203,12 @@ function SecurityDeskInner() {
       setReturnMode(false);
       setNote("");
       setCondition("fine");
-      notify(data.strikeIssued ? "Key taken back — strike logged" : "Key taken back");
+      setFlash({
+        tone: "ok",
+        title: t.keyReturned,
+        detail: `${selected.roomName} · ${selected.userName}${data.strikeIssued ? " (strike logged)" : ""}`,
+      });
+      notify(data.strikeIssued ? "Key taken back — strike logged" : t.keyReturned);
       bumpRefresh();
       void loadDesk();
     } finally {
@@ -180,10 +268,56 @@ function SecurityDeskInner() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-[34px] font-bold leading-tight text-board">Key desk</h1>
-        <p className="text-[15px] text-board/75">Check ID card, enter 6-digit code.</p>
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="text-[34px] font-bold leading-tight text-board">{t.title}</h1>
+          <p className="text-[15px] text-board/75">{t.subtitle}</p>
+        </div>
+        <div className="flex gap-1" role="group" aria-label="Desk language">
+          {([
+            { id: "en", label: "English" },
+            { id: "hi", label: "हिन्दी" },
+            { id: "te", label: "తెలుగు" },
+          ] as const).map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              onClick={() => setLang(opt.id)}
+              className={`min-h-[36px] px-3 radius border text-[13px] cursor-pointer ${
+                lang === opt.id
+                  ? "bg-board text-sheet border-board font-semibold"
+                  : "bg-sheet text-board border-line"
+              }`}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
       </div>
+
+      {flash && (
+        <div
+          role="status"
+          aria-live="assertive"
+          className={`p-5 radius border-2 flex items-center justify-between gap-4 ${
+            flash.tone === "ok"
+              ? "bg-board text-sheet border-board"
+              : "bg-alert text-sheet border-alert"
+          }`}
+        >
+          <div>
+            <p className="text-[22px] font-bold leading-tight">{flash.title}</p>
+            {flash.detail && <p className="text-[15px] text-sheet/90 mt-0.5">{flash.detail}</p>}
+          </div>
+          <button
+            type="button"
+            onClick={() => setFlash(null)}
+            className="min-h-[44px] px-3 radius border border-sheet/60 text-sheet text-[13px] font-semibold cursor-pointer shrink-0"
+          >
+            OK
+          </button>
+        </div>
+      )}
 
       {loadError && (
         <div className="border border-alert text-alert bg-sheet radius p-4 text-[15px] flex flex-wrap items-center justify-between gap-3">
@@ -273,8 +407,9 @@ function SecurityDeskInner() {
         {selected && (
           <section className="bg-sheet border-2 border-board p-6 space-y-4">
             <div className="space-y-1">
+              <p className="text-[13px] text-brass font-medium">{t.handoverConfirm}</p>
               <p className="text-[34px] font-bold leading-none text-board">{selected.roomName}</p>
-              <p className="text-[17px] text-board/80">
+              <p className="text-[17px] font-semibold text-board">
                 {selected.userName}
                 {selected.rollNo ? ` (${selected.rollNo})` : ""}
               </p>
@@ -299,13 +434,14 @@ function SecurityDeskInner() {
             {!returnMode ? (
               <>
                 <div className="border-2 border-brass bg-paper py-4 text-center">
-                  <p className="text-[13px] text-brass">6-digit code</p>
+                  <p className="text-[13px] text-brass">{t.codeLabel}</p>
                   <p className="text-[34px] font-bold tracking-[0.25em] tabular text-brass min-h-[44px]">
                     {code.padEnd(6, "·")}
                   </p>
-                  {selected.keyFailedAttempts > 0 && selected.status === "confirmed" && (
-                    <p className="text-[13px] text-alert">
-                      Wrong attempts: {selected.keyFailedAttempts}/5
+                  {selected.keyFailedAttempts > 0 && selected.status === "confirmed" && !selected.keyLocked && (
+                    <p className="text-[13px] font-semibold text-alert">
+                      {Math.max(0, 5 - selected.keyFailedAttempts)}{" "}
+                      {5 - selected.keyFailedAttempts === 1 ? "try" : "tries"} left ({selected.keyFailedAttempts}/5 used)
                     </p>
                   )}
                 </div>
@@ -325,13 +461,13 @@ function SecurityDeskInner() {
               </>
             ) : (
               <div className="border border-line bg-paper p-4 space-y-3">
-                <p className="text-[17px] font-bold">Room condition</p>
+                <p className="text-[17px] font-bold">{t.condition}</p>
                 <div className="grid grid-cols-3 gap-2">
                   {(
                     [
-                      { id: "fine", label: "Fine" },
-                      { id: "not_cleaned", label: "Not cleaned" },
-                      { id: "damaged", label: "Damaged" },
+                      { id: "fine", label: t.fine },
+                      { id: "not_cleaned", label: t.notCleaned },
+                      { id: "damaged", label: t.damaged },
                     ] as const
                   ).map((opt) => (
                     <button
@@ -373,7 +509,7 @@ function SecurityDeskInner() {
                     onClick={() => void handleGiveKey()}
                     className="w-full min-h-[56px] radius bg-board text-sheet text-[22px] font-bold disabled:opacity-40 cursor-pointer active:opacity-80"
                   >
-                    {busy ? "Checking..." : "Give key"}
+                    {busy ? "Checking..." : t.giveKey}
                   </button>
                   <button
                     type="button"
@@ -384,7 +520,7 @@ function SecurityDeskInner() {
                     }}
                     className="w-full min-h-[56px] radius border-2 border-board bg-sheet text-board text-[22px] font-bold disabled:opacity-40 cursor-pointer active:bg-paper"
                   >
-                    Take key back
+                    {t.takeBack}
                   </button>
                 </>
               ) : (

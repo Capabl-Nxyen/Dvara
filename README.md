@@ -1,8 +1,9 @@
 # Dvara — Lecture-Hall Room Register
 
+> **Live app:** _Paste your Vercel URL here after deploying_ · **Demo video:** _Paste your Google Drive video link here_  
 > Built for **Lambda Hackathon (Elan & nVision, IIT Hyderabad)** — *Theme: "Beyond the Group Chat: replacing the campus workflows that run on WhatsApp groups and Google Forms."*
 
-Dvara replaces paper forms, email chains, and WhatsApp follow-ups for **booking a lecture-hall classroom for a club or student event — from request through faculty approval, key pickup at Security Desk, and room-condition return**.
+Dvara replaces paper forms, email chains, and WhatsApp follow-ups for **booking a lecture-hall classroom for a club or student event — from request through faculty approval (no login required via signed link), key pickup at Security Desk, and room-condition return**.
 
 | Desktop room register (1366 px) | Student key-tag pass (360 px) | Public door sign (`/room/LH-3`) |
 | :---: | :---: | :---: |
@@ -40,8 +41,8 @@ Each step switches to the right demo persona (Step 2 switches to the **exact fac
 ## 2. The End-to-End Workflow
 
 1. **Request (`held`):** Student taps a room row or free-range chip on the 8 am–10 pm ribbon, fills purpose/faculty/roll no/AV, sees live **cost estimate**, and submits. Approval hold expires at `min(start, max(requested + 30 min, min(requested + 24 h, start - 2 h)))`.
-2. **Faculty approval (`confirmed` or `rejected`):** Faculty sees only requests naming them. Student sees time remaining + `wa.me` / `mailto:` **Nudge** links to `/requests?focus=<id>` (requiring faculty login).
-3. **Key custody (`key_out` → `returned`):** Approval issues a **6-digit key code** valid from `start - 15 min` to `start + 20 min`. At `/desk`, Security uses the touch or physical keyboard numeric keypad:
+2. **Faculty approval (`confirmed` or `rejected`):** Faculty sees only requests naming them. Students can send a **signed, expiring passwordless approval link** (`/approve/<token>`, safe against link-preview bots — never auto-approves on `GET`) via WhatsApp, email, or `Copy link`, or use the logged-in `/requests` inbox.
+3. **Key custody (`key_out` → `returned`):** Approval issues a **6-digit key code** valid from `start - 15 min` to `start + 20 min`. At `/desk`, Security uses the touch or physical keyboard numeric keypad with **English / हिन्दी / తెలుగు** labels and bold green/red confirmation banners showing room + student before handover:
    - **5 wrong codes** lock the code (Admin can reissue).
    - **No pickup 20 min after start** → lazily marked `no_show`, slot freed, **1 strike** issued.
    - **Not back 15 min after end** → flagged **Overdue** and warns the next booking for that room.
@@ -87,7 +88,8 @@ No strike is issued on `Fine` returns, cancellations, faculty rejections, approv
 ## 5. Architecture & Design Decisions
 
 - **Stack:** Next.js 15.5.31 (App Router, TypeScript), Tailwind CSS v4, Atkinson Hyperlegible Next (`next/font/google`), PostgreSQL (`pg` + `btree_gist`), Zod. Zero extra dependencies.
-- **Decisions & 10× scaling:** See [docs/DECISIONS.md](docs/DECISIONS.md) (8 decisions, trade-offs, and failure modes).
+- **Decisions & 10× scaling:** See [docs/DECISIONS.md](docs/DECISIONS.md) (11 decisions, trade-offs, and failure modes).
+- **Code tour & review checklist:** See [docs/CODE_TOUR.md](docs/CODE_TOUR.md) and [docs/REVIEW.md](docs/REVIEW.md).
 - **Project report:** See [docs/PROJECT_REPORT.md](docs/PROJECT_REPORT.md).
 
 ---
