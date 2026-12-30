@@ -159,9 +159,10 @@ Only `held`, `confirmed`, `key_out`, and `maintenance` block a slot. Every trans
 5. **No Fake Offline Fallbacks:**
    - Every screen reflects real database truth. If an API call fails, the UI renders a clear error message with a **Retry** button — never fabricated bookings, fake badge minimums, or invented key codes.
 6. **Honest Limits (see [docs/DECISIONS.md](docs/DECISIONS.md)):**
-   - Demo personas replace live IITH CAS/LDAP SSO.
-   - Database constraints stop double-writes, not physical squatting — campus deployment still relies on Security Desk ID checks.
-   - Door sign polling pauses after 30 minutes (with a manual refresh button) to protect free-tier database compute.
+   - **Demo sign-in instead of college SSO:** `/login` uses validated demo personas (`@example.org`) rather than live IITH CAS/LDAP SSO.
+   - **Sample data resets when idle:** In `DEMO_MODE`, the first request after **60 idle minutes** automatically resets the database back to the clean seeded state under a Postgres advisory lock.
+   - **Walking into a room without booking:** Database constraints prevent double-*bookings* in Postgres, not physical squatting. Someone using a room without a booking is handled by Security Desk ID verification during key handover, the public Door Sign (`/room/[slug]`) showing who actually holds the slot, and Admin override/audit logs.
+   - **Free-tier compute protection:** Door sign polling pauses after 30 minutes (with a manual refresh button) to protect Neon free-tier compute.
 
 ---
 

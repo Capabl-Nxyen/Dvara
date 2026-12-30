@@ -1088,7 +1088,7 @@ export function Campus3DHome() {
           loop
           muted
           playsInline
-          preload="auto"
+          preload="metadata"
           className="absolute inset-0 h-full w-full object-cover object-center scale-[1.02]"
         />
         {/* Top/bottom edge vignette + focused center radial scrim so text pops while keeping the campus vivid */}

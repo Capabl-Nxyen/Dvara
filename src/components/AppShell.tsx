@@ -152,11 +152,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       }
 
       const controller = new AbortController();
-      const timeout = window.setTimeout(() => controller.abort(), 1200);
+      const timeout = window.setTimeout(() => controller.abort(), 6000);
       const res = await fetch("/api/auth/me", { cache: "no-store", signal: controller.signal });
       window.clearTimeout(timeout);
       if (!res.ok) {
-        authOfflineRef.current = true;
         return;
       }
       authOfflineRef.current = false;
@@ -307,6 +306,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         setOtherTabUser(null);
         setUser(signedUser);
         setMenuOpen(false);
+        setRefreshKey((k) => k + 1);
         notify(`Signed in as ${signedUser.fullName}`);
         router.push(defaultHomeForRole(signedUser.role));
         return { ok: true };
