@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useSession } from "@/components/AppShell";
+import { formatIstDateLabel, formatIstRange12, todayIstDate } from "@/lib/time";
 import type { BookingView } from "@/lib/types";
 
 type DeskLang = "en" | "hi" | "te";
@@ -124,7 +125,7 @@ const TRANSLATIONS: Record<
 const KEYPAD_KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "Clear", "0", "Back"] as const;
 
 export default function SecurityDeskPage() {
-  const { notify, bumpRefresh } = useSession();
+  const { notify, bumpRefresh, refreshKey } = useSession();
   const [lang, setLang] = useState<DeskLang>("en");
   const [code, setCode] = useState("");
   const [readyHandovers, setReadyHandovers] = useState<ReadyHandover[]>([]);
@@ -137,13 +138,15 @@ export default function SecurityDeskPage() {
   const [returnChoice, setReturnChoice] = useState<ReturnConditionChoice>("clean");
   const [returnedLogs, setReturnedLogs] = useState<ReturnedLog[]>([]);
 
-  const loadLiveDesk = useCallback(async () => {
-    setLoadingDesk(true);
-    setLoadError(null);
+  const loadLiveDesk = useCallback(async (isPoll = false) => {
+    if (!isPoll) {
+      setLoadingDesk(true);
+      setLoadError(null);
+    }
     let timeout: number | undefined;
     try {
       const controller = new AbortController();
-      timeout = window.setTimeout(() => controller.abort(), 5000);
+      timeout = window.setTimeout(() => controller.abort(), 6000);
       const res = await fetch("/api/bookings?desk=true", {
         cache: "no-store",
         signal: controller.signal,
@@ -152,9 +155,11 @@ export default function SecurityDeskPage() {
       timeout = undefined;
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setReadyHandovers([]);
-        setActiveKeysOut([]);
-        setLoadError(data?.error ?? `Could not load desk queue (HTTP ${res.status}).`);
+        if (!isPoll) {
+          setReadyHandovers([]);
+          setActiveKeysOut([]);
+          setLoadError(data?.error ?? `Could not load desk queue (HTTP ${res.status}).`);
+        }
         return;
       }
       const list: BookingView[] = Array.isArray(data.bookings) ? data.bookings : [];
@@ -168,7 +173,7 @@ export default function SecurityDeskPage() {
           rollNo: b.rollNo ?? "—",
           roomName: b.roomName,
           building: b.roomLocation,
-          timeSlot: new Date(b.startsAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+          timeSlot: `${formatIstDateLabel(todayIstDate(new Date(b.startsAt)))} · ${formatIstRange12(b.startsAt, b.endsAt)}`,
         }));
       const out = list
         .filter((b) => b.status === "key_out")
@@ -179,25 +184,36 @@ export default function SecurityDeskPage() {
           statusText: b.isOverdue ? "overdue4" : "due18",
           isOverdue: b.isOverdue,
         }));
+      setLoadError(null);
       setReadyHandovers(confirmed);
       setActiveKeysOut(out);
     } catch (err) {
       if (timeout !== undefined) window.clearTimeout(timeout);
-      const isAbort = err instanceof DOMException && err.name === "AbortError";
-      setReadyHandovers([]);
-      setActiveKeysOut([]);
-      setLoadError(
-        isAbort
-          ? "Security Desk request timed out. Please try again."
-          : "Could not reach the server to load key handovers."
-      );
+      if (!isPoll) {
+        const isAbort = err instanceof DOMException && err.name === "AbortError";
+        setReadyHandovers([]);
+        setActiveKeysOut([]);
+        setLoadError(
+          isAbort
+            ? "Security Desk request timed out. Please try again."
+            : "Could not reach the server to load key handovers."
+        );
+      }
     } finally {
-      setLoadingDesk(false);
+      if (!isPoll) setLoadingDesk(false);
     }
   }, []);
 
   useEffect(() => {
-    void loadLiveDesk();
+    void loadLiveDesk(false);
+  }, [loadLiveDesk, refreshKey]);
+
+  // Live sync: poll every 4s while tab is visible so newly approved bookings appear right away
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      if (!document.hidden) void loadLiveDesk(true);
+    }, 4_000);
+    return () => window.clearInterval(id);
   }, [loadLiveDesk]);
 
   const t = TRANSLATIONS[lang];
@@ -484,8 +500,50 @@ export default function SecurityDeskPage() {
           )}
         </section>
 
-        {/* Right Column — Active Keys Out & Return Check */}
+        {/* Right Column — Approved Pickups + Active Keys Out & Return Check */}
         <section className="lg:col-span-6 space-y-4">
+          <div className="bg-white border border-[#E2E8F0] rounded-xl p-5 sm:p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="text-[16px] font-bold text-[#0B132B]">Approved — Waiting for Pickup</h2>
+              <span className="font-mono text-[11px] font-bold px-2 py-0.5 rounded bg-[#FEF3C7] text-[#92400E]">
+                {readyHandovers.filter((h) => !handedIds.includes(h.id)).length} READY
+              </span>
+            </div>
+
+            {readyHandovers.filter((h) => !handedIds.includes(h.id)).length === 0 ? (
+              <p className="text-[13.5px] text-[#475569] py-3 text-center">
+                No approved bookings waiting for key pickup right now.
+              </p>
+            ) : (
+              <div className="space-y-2.5">
+                {readyHandovers
+                  .filter((h) => !handedIds.includes(h.id))
+                  .map((h) => (
+                    <div
+                      key={h.id}
+                      className="rounded-xl border border-[#E2E8F0] bg-[#FAFAFA] p-3.5 flex flex-wrap items-center justify-between gap-2"
+                    >
+                      <div>
+                        <h3 className="text-[15px] font-bold text-[#0B132B]">
+                          {h.roomName} · {h.studentName}
+                        </h3>
+                        <p className="text-[12.5px] text-[#475569]">
+                          <span className="font-mono">{h.rollNo}</span> · {h.timeSlot}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setCode(h.code)}
+                        className="px-2.5 py-1.5 rounded-md border border-[#CBD5E1] bg-white hover:border-[#0B132B] text-[12px] font-bold text-[#0B132B] cursor-pointer"
+                      >
+                        Verify code
+                      </button>
+                    </div>
+                  ))}
+              </div>
+            )}
+          </div>
+
           <div className="bg-white border border-[#E2E8F0] rounded-xl p-5 sm:p-6 space-y-4">
             <div className="flex items-center justify-between">
               <h2 className="text-[16px] font-bold text-[#0B132B]">{t.rightTitle}</h2>
