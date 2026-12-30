@@ -111,25 +111,59 @@ export function PlaceDetailView({ place }: { place: CampusPlace }) {
           </h1>
           <p className="mt-1 text-[14px] text-[#525D73]">{place.description}</p>
 
-          <div className="mt-3 inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#CCFBF1] text-[#0F766E] text-[13px] font-bold">
-            <span className="w-2 h-2 rounded-full bg-[#0F766E]" />
-            <span>
-              {freeCount} of {totalCount} {totalCount === 1 ? "room" : "rooms"} free now
-            </span>
-          </div>
+          {totalCount > 0 ? (
+            <div className="mt-3 inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#CCFBF1] text-[#0F766E] text-[13px] font-bold">
+              <span className="w-2 h-2 rounded-full bg-[#0F766E]" />
+              <span>
+                {freeCount} of {totalCount} {totalCount === 1 ? "room" : "rooms"} free now
+              </span>
+            </div>
+          ) : (
+            <div className="mt-3 inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#F1F5F9] text-[#475569] text-[13px] font-bold">
+              <span className="w-2 h-2 rounded-full bg-[#64748B]" />
+              <span>Campus landmark · no bookable rooms here</span>
+            </div>
+          )}
         </div>
 
         {/* Printable QR Button (Top Right) */}
-        <button
-          type="button"
-          onClick={() => setQrOpen(true)}
-          className="min-h-[42px] px-4 py-2 rounded-lg border-2 border-[#14213D] shadow-[2px_2px_0px_#14213D] bg-white hover:bg-[#F4EFE6] text-[#14213D] text-[14px] font-bold cursor-pointer shrink-0 transition-colors"
-        >
-          Print Door QR
-        </button>
+        {totalCount > 0 && (
+          <button
+            type="button"
+            onClick={() => setQrOpen(true)}
+            className="min-h-[42px] px-4 py-2 rounded-lg border-2 border-[#14213D] shadow-[2px_2px_0px_#14213D] bg-white hover:bg-[#F4EFE6] text-[#14213D] text-[14px] font-bold cursor-pointer shrink-0 transition-colors"
+          >
+            Print Door QR
+          </button>
+        )}
       </header>
 
       {/* Room List Grid */}
+      {totalCount === 0 ? (
+        <section
+          aria-label="No bookable rooms"
+          className="bg-white border border-[#E6E0D6] rounded-xl p-8 text-center space-y-3"
+        >
+          <p className="text-[17px] font-bold text-[#14213D]">No bookable rooms here</p>
+          <p className="text-[14px] text-[#525D73] max-w-md mx-auto">
+            This landmark is shown for campus orientation. Dvara currently manages the 7 seeded lecture halls (LH-1–LH-6 and Seminar Hall).
+          </p>
+          <div className="pt-2 flex flex-wrap items-center justify-center gap-3">
+            <Link
+              href="/rooms"
+              className="min-h-[40px] px-4 py-2 rounded-lg bg-[#E84A27] hover:bg-[#CF3D1D] text-white text-[14px] font-bold inline-flex items-center"
+            >
+              Open Room Register &rarr;
+            </Link>
+            <Link
+              href="/#campus-map"
+              className="min-h-[40px] px-4 py-2 rounded-lg border border-[#E6E0D6] bg-white hover:bg-[#F4EFE6] text-[#14213D] text-[14px] font-bold inline-flex items-center"
+            >
+              Back to 3D Map
+            </Link>
+          </div>
+        </section>
+      ) : (
       <section aria-label="Rooms in this building" className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {place.rooms.map((room) => {
           const pill = statusPill(room.status);
@@ -211,6 +245,7 @@ export function PlaceDetailView({ place }: { place: CampusPlace }) {
           );
         })}
       </section>
+      )}
 
       {/* Printable B&W Door QR Poster Modal */}
       {qrOpen && (

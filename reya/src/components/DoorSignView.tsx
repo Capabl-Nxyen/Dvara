@@ -2,8 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { OFFICIAL_IITH_ROOMS } from "@/lib/iith-rooms-data";
-import { formatIstRange12, formatIstTime12, istToIso, todayIstDate } from "@/lib/time";
+import { formatIstRange12, formatIstTime12 } from "@/lib/time";
 import type { DoorSignData } from "@/lib/types";
 
 const REFRESH_INTERVAL_MS = 30_000;
@@ -15,55 +14,28 @@ export function DoorSignView({ roomSlug }: { roomSlug: string }) {
   const [paused, setPaused] = useState(false);
   const startedAtRef = useRef(Date.now());
 
-  const buildFallbackDoorData = useCallback((): DoorSignData => {
-    const clean = decodeURIComponent(roomSlug).toLowerCase();
-    const meta = OFFICIAL_IITH_ROOMS.find(
-      (r) => r.slug.toLowerCase() === clean || r.id.toLowerCase() === clean || r.name.toLowerCase() === clean
-    );
-    const today = todayIstDate();
-    const state = meta?.status === "inuse" ? "in_use" : "free";
-    return {
-      room: {
-        id: meta?.id ?? roomSlug,
-        slug: meta?.slug ?? roomSlug,
-        name: meta?.name ?? roomSlug.toUpperCase(),
-        locationLabel: meta ? `${meta.building} · ${meta.floorType}` : "IIT Hyderabad Campus",
-        capacity: meta?.capacity ?? 60,
-        hasProjector: meta?.hasProjector ?? true,
-        bufferMinutes: 15,
-        isOperational: true,
-        statusNote: null,
-      },
-      state,
-      headline: state === "in_use" ? "In use until 5:00 pm" : "Free until 6:00 pm",
-      upcoming: [
-        {
-          startsAt: istToIso(today, "18:00"),
-          endsAt: istToIso(today, "20:00"),
-          purpose: "Evening Club Session",
-          status: "confirmed",
-        },
-      ],
-      checkedAt: new Date().toISOString(),
-    };
-  }, [roomSlug]);
-
   const load = useCallback(async () => {
     try {
-      const res = await fetch(`/api/rooms/${encodeURIComponent(roomSlug)}/door`);
+      const res = await fetch(`/api/rooms/${encodeURIComponent(roomSlug)}/door`, {
+        cache: "no-store",
+      });
       if (!res.ok) {
-        setError(null);
-        setData(buildFallbackDoorData());
+        setData(null);
+        setError(
+          res.status === 404
+            ? "Room not found in the register."
+            : "Can't load room status right now. Please try again."
+        );
         return;
       }
       const json = await res.json();
       setError(null);
       setData(json as DoorSignData);
     } catch {
-      setError(null);
-      setData(buildFallbackDoorData());
+      setData(null);
+      setError("Can't load room status right now. Please try again.");
     }
-  }, [roomSlug, buildFallbackDoorData]);
+  }, [roomSlug]);
 
   useEffect(() => {
     startedAtRef.current = Date.now();

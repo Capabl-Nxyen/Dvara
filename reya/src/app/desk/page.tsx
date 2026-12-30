@@ -2,8 +2,6 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useSession } from "@/components/AppShell";
-import { loadLocalDemoBookings } from "@/lib/iith-rooms-data";
-import { todayIstDate } from "@/lib/time";
 import type { BookingView } from "@/lib/types";
 
 type DeskLang = "en" | "hi" | "te";
@@ -123,68 +121,43 @@ const TRANSLATIONS: Record<
   },
 };
 
-const SEEDED_HANDOVERS: ReadyHandover[] = [
-  {
-    id: "ready-482910",
-    code: "482910",
-    studentName: "Aarav Kulkarni",
-    rollNo: "CS23BTECH1101",
-    roomName: "Auditorium 1",
-    building: "Convention Centre (CCE)",
-    timeSlot: "6:00 pm – 8:00 pm",
-  },
-  {
-    id: "ready-731504",
-    code: "731504",
-    studentName: "Riya Sharma",
-    rollNo: "EE23BTECH1109",
-    roomName: "LH-1",
-    building: "Lecture Hall Complex (LHC)",
-    timeSlot: "4:00 pm – 6:00 pm",
-  },
-];
-
 const KEYPAD_KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "Clear", "0", "Back"] as const;
 
 export default function SecurityDeskPage() {
-  const { notify } = useSession();
+  const { notify, bumpRefresh } = useSession();
   const [lang, setLang] = useState<DeskLang>("en");
   const [code, setCode] = useState("");
-  const [readyHandovers, setReadyHandovers] = useState<ReadyHandover[]>(SEEDED_HANDOVERS);
+  const [readyHandovers, setReadyHandovers] = useState<ReadyHandover[]>([]);
   const [handedIds, setHandedIds] = useState<string[]>([]);
-  const [activeKeysOut, setActiveKeysOut] = useState<ActiveKeyOut[]>([
-    {
-      id: "out-lh2",
-      roomLabel: "LHC · LH-2",
-      holderName: "Aarav Kulkarni",
-      statusText: "due18",
-      isOverdue: false,
-    },
-    {
-      id: "out-cce-sem1",
-      roomLabel: "CCE · Seminar Room 1",
-      holderName: "Robotics Club",
-      statusText: "overdue4",
-      isOverdue: true,
-    },
-  ]);
+  const [activeKeysOut, setActiveKeysOut] = useState<ActiveKeyOut[]>([]);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadingDesk, setLoadingDesk] = useState(true);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [returningId, setReturningId] = useState<string | null>(null);
   const [returnChoice, setReturnChoice] = useState<ReturnConditionChoice>("clean");
   const [returnedLogs, setReturnedLogs] = useState<ReturnedLog[]>([]);
 
   const loadLiveDesk = useCallback(async () => {
+    setLoadingDesk(true);
+    setLoadError(null);
+    let timeout: number | undefined;
     try {
       const controller = new AbortController();
-      const timeout = window.setTimeout(() => controller.abort(), 1200);
+      timeout = window.setTimeout(() => controller.abort(), 5000);
       const res = await fetch("/api/bookings?desk=true", {
         cache: "no-store",
         signal: controller.signal,
       });
       window.clearTimeout(timeout);
-      if (!res.ok) return;
-      const data = await res.json();
+      timeout = undefined;
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setReadyHandovers([]);
+        setActiveKeysOut([]);
+        setLoadError(data?.error ?? `Could not load desk queue (HTTP ${res.status}).`);
+        return;
+      }
       const list: BookingView[] = Array.isArray(data.bookings) ? data.bookings : [];
-      if (list.length === 0) return;
 
       const confirmed = list
         .filter((b) => b.status === "confirmed" && b.keyCode)
@@ -192,7 +165,7 @@ export default function SecurityDeskPage() {
           id: b.id,
           code: b.keyCode as string,
           studentName: b.userName,
-          rollNo: b.rollNo ?? "IITH",
+          rollNo: b.rollNo ?? "—",
           roomName: b.roomName,
           building: b.roomLocation,
           timeSlot: new Date(b.startsAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
@@ -206,28 +179,20 @@ export default function SecurityDeskPage() {
           statusText: b.isOverdue ? "overdue4" : "due18",
           isOverdue: b.isOverdue,
         }));
-      if (confirmed.length > 0) setReadyHandovers(confirmed);
-      if (out.length > 0) setActiveKeysOut(out);
-    } catch {
-      // Offline demo fallback: merge localStorage bookings with seeded handovers
-      const local = loadLocalDemoBookings(todayIstDate());
-      const localConfirmed = local
-        .filter((b) => b.status === "confirmed" && b.keyCode)
-        .map((b) => ({
-          id: b.id,
-          code: b.keyCode as string,
-          studentName: b.userName,
-          rollNo: b.rollNo ?? "CS23BTECH1101",
-          roomName: b.roomName,
-          building: b.roomLocation,
-          timeSlot: new Date(b.startsAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-        }));
-      if (localConfirmed.length > 0) {
-        setReadyHandovers([
-          ...localConfirmed,
-          ...SEEDED_HANDOVERS.filter((s) => !localConfirmed.some((l) => l.code === s.code)),
-        ]);
-      }
+      setReadyHandovers(confirmed);
+      setActiveKeysOut(out);
+    } catch (err) {
+      if (timeout !== undefined) window.clearTimeout(timeout);
+      const isAbort = err instanceof DOMException && err.name === "AbortError";
+      setReadyHandovers([]);
+      setActiveKeysOut([]);
+      setLoadError(
+        isAbort
+          ? "Security Desk request timed out. Please try again."
+          : "Could not reach the server to load key handovers."
+      );
+    } finally {
+      setLoadingDesk(false);
     }
   }, []);
 
@@ -269,46 +234,45 @@ export default function SecurityDeskPage() {
 
   const handleHandOver = async () => {
     if (!matchedHandover) return;
+    setActionError(null);
     try {
-      await fetch("/api/desk/give-key", {
+      const res = await fetch("/api/desk/give-key", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ bookingId: matchedHandover.id, code }),
       });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const message = data?.error ?? `Could not hand over key (HTTP ${res.status}).`;
+        setActionError(message);
+        notify(message, "alert");
+        return;
+      }
+      setHandedIds((prev) => [...prev, matchedHandover.id]);
+      setActiveKeysOut((prev) => [
+        {
+          id: matchedHandover.id,
+          roomLabel: `${matchedHandover.building} · ${matchedHandover.roomName}`,
+          holderName: matchedHandover.studentName,
+          statusText: "justNow",
+          isOverdue: false,
+        },
+        ...prev,
+      ]);
+      setCode("");
+      bumpRefresh();
+      notify(`Handed over key for ${matchedHandover.roomName} to ${matchedHandover.studentName}`);
     } catch {
-      // Offline demo fallback
+      const message = "Could not reach the server to confirm key handover. Please try again.";
+      setActionError(message);
+      notify(message, "alert");
     }
-
-    try {
-      const existing = loadLocalDemoBookings(todayIstDate());
-      const updated = existing.map((b) =>
-        b.id === matchedHandover.id || b.keyCode === matchedHandover.code
-          ? { ...b, status: "key_out" as const, keyIssuedAt: new Date().toISOString() }
-          : b
-      );
-      localStorage.setItem("dvara_demo_bookings", JSON.stringify(updated));
-    } catch {
-      // ignore
-    }
-
-    setHandedIds((prev) => [...prev, matchedHandover.id]);
-    setActiveKeysOut((prev) => [
-      {
-        id: matchedHandover.id,
-        roomLabel: `${matchedHandover.building.includes("CCE") ? "CCE" : "LHC"} · ${matchedHandover.roomName}`,
-        holderName: matchedHandover.studentName,
-        statusText: "justNow",
-        isOverdue: false,
-      },
-      ...prev,
-    ]);
-    setCode("");
-    notify(`Handed over key for ${matchedHandover.roomName} to ${matchedHandover.studentName}`);
   };
 
   const handleConfirmReturn = async (item: ActiveKeyOut) => {
+    setActionError(null);
     try {
-      await fetch("/api/desk/return-key", {
+      const res = await fetch("/api/desk/return-key", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -316,40 +280,32 @@ export default function SecurityDeskPage() {
           condition: returnChoice === "clean" ? "fine" : "not_cleaned",
         }),
       });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const message = data?.error ?? `Could not record key return (HTTP ${res.status}).`;
+        setActionError(message);
+        notify(message, "alert");
+        return;
+      }
+      setActiveKeysOut((prev) => prev.filter((k) => k.id !== item.id));
+      setReturnedLogs((prev) => [
+        {
+          id: item.id,
+          roomLabel: item.roomLabel,
+          condition: returnChoice,
+          returnedAt: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+        },
+        ...prev,
+      ]);
+      setReturningId(null);
+      setReturnChoice("clean");
+      bumpRefresh();
+      notify(`Returned ${item.roomLabel} (${returnChoice === "clean" ? "Clean" : "Left Messy"})`);
     } catch {
-      // Offline demo fallback
+      const message = "Could not reach the server to record key return. Please try again.";
+      setActionError(message);
+      notify(message, "alert");
     }
-
-    try {
-      const existing = loadLocalDemoBookings(todayIstDate());
-      const updated = existing.map((b) =>
-        b.id === item.id
-          ? {
-              ...b,
-              status: "returned" as const,
-              keyReturnedAt: new Date().toISOString(),
-              roomCondition: returnChoice === "clean" ? ("fine" as const) : ("not_cleaned" as const),
-            }
-          : b
-      );
-      localStorage.setItem("dvara_demo_bookings", JSON.stringify(updated));
-    } catch {
-      // ignore
-    }
-
-    setActiveKeysOut((prev) => prev.filter((k) => k.id !== item.id));
-    setReturnedLogs((prev) => [
-      {
-        id: item.id,
-        roomLabel: item.roomLabel,
-        condition: returnChoice,
-        returnedAt: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-      },
-      ...prev,
-    ]);
-    setReturningId(null);
-    setReturnChoice("clean");
-    notify(`Returned ${item.roomLabel} (${returnChoice === "clean" ? "Clean" : "Left Messy"})`);
   };
 
   const renderStatusLabel = (statusText: string) => {
@@ -395,6 +351,29 @@ export default function SecurityDeskPage() {
           ))}
         </div>
       </div>
+
+      {(loadError || actionError) && (
+        <div
+          role="alert"
+          className="p-4 rounded-xl border border-[#B42318]/40 bg-[#FEF3F2] flex flex-wrap items-center justify-between gap-3"
+        >
+          <p className="text-[13.5px] font-medium text-[#B42318]">{actionError ?? loadError}</p>
+          <button
+            type="button"
+            onClick={() => {
+              setActionError(null);
+              void loadLiveDesk();
+            }}
+            className="px-3 py-1.5 rounded-md border border-[#B42318] bg-white hover:bg-[#FEE4E2] text-[12.5px] font-bold text-[#B42318] cursor-pointer"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
+      {loadingDesk && !loadError && (
+        <p className="text-[13.5px] text-[#475569]">Loading live key desk queue…</p>
+      )}
 
       {/* 2-Column Kiosk Layout */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">

@@ -628,25 +628,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
             {/* Bottom Quota / Role Summary Card + Profile & Sign Out */}
             <div className="p-4 space-y-3 border-t border-[#E2E8F0]">
-              {activeRole === "student" ? (
-                <div className="p-3.5 rounded-lg border border-[#E2E8F0] bg-[#FAFAFA] space-y-2 text-[12px]">
-                  <p className="font-mono text-[10px] font-bold uppercase tracking-wider text-[#475569]">
-                    Live Rule Quota
-                  </p>
-                  <div className="flex items-center justify-between">
-                    <span className="text-[#475569]">Open Requests</span>
-                    <span className="font-mono font-bold text-[#0B132B]">1 / 2</span>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-[#475569]">Strikes (30d)</span>
-                    <span className="font-mono font-bold text-[#059669]">0 / 3</span>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-[#475569]">Key Pickup SLA</span>
-                    <span className="font-mono font-bold text-[#D97706]">20 min</span>
-                  </div>
-                </div>
-              ) : activeRole === "faculty" ? (
+              {activeRole === "faculty" ? (
                 <div className="p-3.5 rounded-lg border border-[#E2E8F0] bg-[#FAFAFA] space-y-2 text-[12px]">
                   <p className="font-mono text-[10px] font-bold uppercase tracking-wider text-[#475569]">
                     Approval Summary
@@ -656,24 +638,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     <span className="font-mono font-bold text-[#D97706]">
                       {navCounts.requests}
                     </span>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-[#475569]">Auto-Expiry Window</span>
-                    <span className="font-mono font-bold text-[#0B132B]">30 min</span>
-                  </div>
-                </div>
-              ) : activeRole === "security" ? (
-                <div className="p-3.5 rounded-lg border border-[#E2E8F0] bg-[#FAFAFA] space-y-2 text-[12px]">
-                  <p className="font-mono text-[10px] font-bold uppercase tracking-wider text-[#475569]">
-                    Desk Summary
-                  </p>
-                  <div className="flex items-center justify-between">
-                    <span className="text-[#475569]">Keys Out Now</span>
-                    <span className="font-mono font-bold text-[#0B132B]">2</span>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-[#475569]">Overdue</span>
-                    <span className="font-mono font-bold text-[#E84A27]">1</span>
                   </div>
                 </div>
               ) : null}

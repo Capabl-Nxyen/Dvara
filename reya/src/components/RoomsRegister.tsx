@@ -3,13 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import {
-  buildDemoCost,
-  buildOfficialRoomRibbons,
-  DEMO_FACULTY_LIST,
-  OFFICIAL_IITH_ROOMS,
-  saveLocalDemoBooking,
-} from "@/lib/iith-rooms-data";
+import { OFFICIAL_IITH_ROOMS } from "@/lib/iith-rooms-data";
 import {
   formatIstDayShort,
   formatIstTime12,
@@ -41,11 +35,9 @@ export function RoomsRegister({ initialDateIst }: { initialDateIst: string }) {
 
   const { user, notify, refreshKey, bumpRefresh } = useSession();
   const [dateIst, setDateIst] = useState(initialDateIst);
-  const [roomsData, setRoomsData] = useState<RoomRibbonData[]>(() =>
-    buildOfficialRoomRibbons(initialDateIst)
-  );
-  const [faculty, setFaculty] = useState<FacultySummary[]>(DEMO_FACULTY_LIST);
-  const [loading, setLoading] = useState(false);
+  const [roomsData, setRoomsData] = useState<RoomRibbonData[]>([]);
+  const [faculty, setFaculty] = useState<FacultySummary[]>([]);
+  const [loading, setLoading] = useState(true);
 
   const [selectedRoomId, setSelectedRoomId] = useState<string | null>(null);
   const [selectedSlot, setSelectedSlot] = useState<FreeSlot | null>(null);
@@ -58,34 +50,34 @@ export function RoomsRegister({ initialDateIst }: { initialDateIst: string }) {
 
   // Booking drawer state
   const [purpose, setPurpose] = useState("");
-  const [facultyId, setFacultyId] = useState(DEMO_FACULTY_LIST[0].id);
+  const [facultyId, setFacultyId] = useState("");
   const [needsAv, setNeedsAv] = useState(true);
   const [submitting, setSubmitting] = useState(false);
 
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const dates = getIstDateRange(todayIstDate(), 7);
 
   const loadRooms = useCallback(async () => {
     setLoading(true);
+    setLoadError(null);
     try {
-      const res = await fetch(`/api/rooms?date=${dateIst}`);
+      const res = await fetch(`/api/rooms?date=${dateIst}`, { cache: "no-store" });
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setRoomsData(buildOfficialRoomRibbons(dateIst));
-        setFaculty(DEMO_FACULTY_LIST);
+        setRoomsData([]);
+        setFaculty([]);
+        setLoadError(data?.error ?? `Could not load rooms (HTTP ${res.status}).`);
         return;
       }
-      const data = await res.json();
-      const list: RoomRibbonData[] = Array.isArray(data.rooms) && data.rooms.length > 0
-        ? data.rooms
-        : buildOfficialRoomRibbons(dateIst);
-      setRoomsData(list);
-      setFaculty(
-        Array.isArray(data.faculty) && data.faculty.length > 0
-          ? data.faculty
-          : DEMO_FACULTY_LIST
-      );
+      const loadedFaculty: FacultySummary[] = Array.isArray(data.faculty) ? data.faculty : [];
+      setRoomsData(Array.isArray(data.rooms) ? data.rooms : []);
+      setFaculty(loadedFaculty);
+      setFacultyId((prev) => prev || loadedFaculty[0]?.id || "");
     } catch {
-      setRoomsData(buildOfficialRoomRibbons(dateIst));
-      setFaculty(DEMO_FACULTY_LIST);
+      setRoomsData([]);
+      setFaculty([]);
+      setLoadError("Could not reach the server to load rooms. Please try again.");
     } finally {
       setLoading(false);
     }
@@ -177,6 +169,7 @@ export function RoomsRegister({ initialDateIst }: { initialDateIst: string }) {
       return;
     }
 
+    setSubmitError(null);
     setSubmitting(true);
     try {
       const res = await fetch("/api/bookings", {
@@ -194,62 +187,21 @@ export function RoomsRegister({ initialDateIst }: { initialDateIst: string }) {
         }),
       });
 
-      if (res.ok) {
-        const data = await res.json();
-        notify("Room request placed on hold for faculty approval.");
-        bumpRefresh();
-        router.push(`/bookings?focus=${data.booking?.id ?? ""}`);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const message = data?.error ?? `Could not hold slot (HTTP ${res.status}).`;
+        setSubmitError(message);
+        notify(message, "alert");
         return;
       }
 
-      // Offline / No-DB fallback: persist demo booking locally so full flow works seamlessly
-      const fac = faculty.find((f) => f.id === facultyId) ?? faculty[0];
-      const newId = `demo-${Date.now()}`;
-      const newBooking: BookingView = {
-        id: newId,
-        roomId: selectedEntry.room.id,
-        roomName: selectedEntry.room.name,
-        roomLocation: selectedMeta?.building ?? selectedEntry.room.locationLabel,
-        roomCapacity: selectedEntry.room.capacity,
-        roomHasProjector: selectedEntry.room.hasProjector,
-        userId: user?.id ?? "preview-student",
-        userName: user?.fullName ?? "Aarav Kulkarni",
-        userEmail: user?.email ?? "student@example.org",
-        rollNo: user?.rollNo ?? "CS23BTECH1101",
-        department: user?.department ?? "CSE",
-        facultyId: fac.id,
-        facultyName: fac.fullName,
-        facultyEmail: fac.email,
-        startsAt: selectedSlot.startsAt,
-        endsAt: selectedSlot.endsAt,
-        avNeeded: needsAv,
-        costEstimateInr: needsAv ? 534 : 217,
-        costBreakdown: buildDemoCost(needsAv),
-        status: "held",
-        holdExpiresAt: new Date(Date.now() + 45 * 60_000).toISOString(),
-        purpose: purpose.trim(),
-        decisionReason: null,
-        decidedAt: null,
-        nudgeCount: 0,
-        lastNudgedAt: null,
-        keyCode: null,
-        keyValidFrom: null,
-        keyValidUntil: null,
-        keyFailedAttempts: 0,
-        keyLocked: false,
-        keyIssuedAt: null,
-        keyReturnedAt: null,
-        roomCondition: null,
-        conditionNote: null,
-        isOverdue: false,
-        overdueWarning: null,
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-      };
-      saveLocalDemoBooking(newBooking, dateIst);
-      notify(`Slot held for ${selectedEntry.room.name} — awaiting ${fac.fullName}`);
+      notify("Room request placed on hold for faculty approval.");
       bumpRefresh();
-      router.push(`/bookings?focus=${newId}`);
+      router.push(`/bookings?focus=${data.booking?.id ?? ""}`);
+    } catch {
+      const message = "Could not reach the server to submit your request. Please try again.";
+      setSubmitError(message);
+      notify(message, "alert");
     } finally {
       setSubmitting(false);
     }
@@ -388,6 +340,17 @@ export function RoomsRegister({ initialDateIst }: { initialDateIst: string }) {
             <div className="space-y-3">
               <div className="skeleton h-28 w-full" />
               <div className="skeleton h-28 w-full" />
+            </div>
+          ) : loadError ? (
+            <div role="alert" className="bg-[#FEF3F2] border border-[#B42318]/40 rounded-xl p-6 text-center space-y-3">
+              <p className="text-[15px] font-bold text-[#B42318]">{loadError}</p>
+              <button
+                type="button"
+                onClick={() => void loadRooms()}
+                className="px-4 py-2 rounded-md border border-[#B42318] bg-white hover:bg-[#FEE4E2] text-[13px] font-bold text-[#B42318] cursor-pointer"
+              >
+                Retry
+              </button>
             </div>
           ) : groupedRooms.length === 0 ? (
             <div className="bg-white border border-[#E2E8F0] rounded-xl p-8 text-center">
@@ -667,6 +630,22 @@ export function RoomsRegister({ initialDateIst }: { initialDateIst: string }) {
                   ))}
                 </select>
               </div>
+
+              {submitError && (
+                <div
+                  role="alert"
+                  className="p-3 rounded-lg border border-[#B42318]/40 bg-[#FEF3F2] text-[12.5px] font-medium text-[#B42318] flex items-center justify-between gap-2"
+                >
+                  <span>{submitError}</span>
+                  <button
+                    type="button"
+                    onClick={() => setSubmitError(null)}
+                    className="shrink-0 px-2 py-0.5 rounded border border-[#B42318] bg-white text-[11.5px] font-bold text-[#B42318] cursor-pointer"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              )}
 
               <button
                 type="submit"
