@@ -13,8 +13,17 @@ export async function GET(
   if (!booking) {
     return NextResponse.json({ error: "Booking not found." }, { status: 404 });
   }
-  if (user.role === "student" && booking.userId !== user.id) {
-    return NextResponse.json({ error: "You can only create a link for your own request." }, { status: 403 });
+  if (user.role !== "faculty" && user.role !== "admin") {
+    return NextResponse.json(
+      { error: "Only the named faculty member or admin can access a signed approval link." },
+      { status: 403 }
+    );
+  }
+  if (user.role === "faculty" && booking.facultyId !== user.id) {
+    return NextResponse.json(
+      { error: "This request does not name you as faculty in charge." },
+      { status: 403 }
+    );
   }
   if (!booking.facultyId) {
     return NextResponse.json({ error: "No faculty in charge assigned." }, { status: 400 });

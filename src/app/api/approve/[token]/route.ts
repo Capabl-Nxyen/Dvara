@@ -70,6 +70,22 @@ export async function POST(
       return NextResponse.json({ error: "Request not found." }, { status: 404 });
     }
 
+    // Re-check state: a second POST on an already-handled request is harmless and idempotent
+    if (existing.status !== "held") {
+      return NextResponse.json({
+        alreadyDecided: true,
+        booking: {
+          id: existing.id,
+          roomName: existing.roomName,
+          startsAt: existing.startsAt,
+          endsAt: existing.endsAt,
+          purpose: existing.purpose,
+          status: existing.status,
+          decisionReason: existing.decisionReason,
+        },
+      });
+    }
+
     const actor = {
       id: verified.payload.facultyId,
       email: existing.facultyEmail ?? "faculty@example.org",
@@ -83,10 +99,12 @@ export async function POST(
       actor,
       existing.id,
       parsed.data.decision,
-      parsed.data.reason
+      parsed.data.reason,
+      { viaSignedLink: true }
     );
     after(() => flushPendingNotices());
     return NextResponse.json({
+      alreadyDecided: false,
       booking: {
         id: updated.id,
         roomName: updated.roomName,

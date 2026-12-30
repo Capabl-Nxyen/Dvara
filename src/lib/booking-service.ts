@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import type { PoolClient } from "pg";
+import { createApprovalToken } from "./approval-token";
 import { estimateBookingCost } from "./cost";
 import { getPgErrorCode, getPgErrorDetail, isPgExclusionViolation, isPgUniqueViolation, query, withTransaction } from "./db";
 import { evaluateStrikes, MAX_OPEN_REQUESTS, STRIKE_LIMIT } from "./guardrails";
@@ -1274,16 +1275,20 @@ export async function createRoomRequest(
         }
       );
 
+      const appBaseUrl = (process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3005").replace(/\/$/, "");
+      const signedToken = createApprovalToken(bookingId, input.facultyId, holdExpiresAt);
+      const signedApprovalUrl = `${appBaseUrl}/approve/${encodeURIComponent(signedToken)}`;
+
       await insertNoticeInTx(client, {
         recipientId: input.facultyId,
         bookingId,
         kind: "request_made",
-        text: formatNoticeText("request_made", {
+        text: `${formatNoticeText("request_made", {
           roomName: targetRoom.name,
           when: formatIstRange12(input.startsAt, input.endsAt),
           purpose: input.purpose,
           studentName: actor.fullName,
-        }),
+        })} Quick link: ${signedApprovalUrl}`,
       });
 
       const booking = await getBookingById(bookingId, client);
@@ -1362,7 +1367,8 @@ export async function decideFacultyRequest(
   actor: SessionUser,
   bookingId: string,
   decision: "approve" | "reject",
-  reason?: string
+  reason?: string,
+  opts?: { viaSignedLink?: boolean }
 ): Promise<BookingView> {
   if (actor.role !== "faculty" && actor.role !== "admin") {
     throw new SlotLockError(403, { error: "Only faculty in charge or admin can decide requests." });
@@ -1409,8 +1415,10 @@ export async function decideFacultyRequest(
                       key_code = $6, key_valid_from = $7::timestamptz, key_valid_until = $8::timestamptz,
                       key_failed_attempts = 0, key_locked = false`,
         extraParams: [reason || "Approved", actor.id, code, validFrom, validUntil],
-        auditAction: "approval.approved",
-        auditDetail: `Approved request and issued 6-digit key code (valid ${formatIstTime12(validFrom)}–${formatIstTime12(validUntil)}).`,
+        auditAction: opts?.viaSignedLink ? "approval.approved_signed_link" : "approval.approved",
+        auditDetail: opts?.viaSignedLink
+          ? `Approved via signed link and issued 6-digit key code (valid ${formatIstTime12(validFrom)}–${formatIstTime12(validUntil)}).`
+          : `Approved request and issued 6-digit key code (valid ${formatIstTime12(validFrom)}–${formatIstTime12(validUntil)}).`,
       });
       await insertNoticeInTx(client, {
         recipientId: row.user_id,
@@ -1428,7 +1436,8 @@ export async function decideFacultyRequest(
         reason: finalReason,
         extraSetSql: `decision_reason = $4, decided_at = now(), decided_by = $5, hold_expires_at = NULL`,
         extraParams: [finalReason, actor.id],
-        auditAction: "approval.rejected",
+        auditAction: opts?.viaSignedLink ? "approval.rejected_signed_link" : "approval.rejected",
+        auditDetail: opts?.viaSignedLink ? `Rejected via signed link: ${finalReason}` : undefined,
       });
       await insertNoticeInTx(client, {
         recipientId: row.user_id,
@@ -1451,23 +1460,74 @@ export async function decideFacultyRequest(
 
 export async function recordNudge(actor: SessionUser, bookingId: string): Promise<BookingView> {
   return withTransaction(async (client) => {
-    const cur = await client.query<{ user_id: string; faculty_id: string | null; status: BookingStatus }>(
-      `SELECT user_id, faculty_id, status FROM bookings WHERE id = $1`,
+    const cur = await client.query<{
+      user_id: string;
+      faculty_id: string | null;
+      status: BookingStatus;
+      purpose: string;
+      starts_at: string;
+      ends_at: string;
+      hold_expires_at: string | null;
+      last_nudged_at: string | null;
+      room_name: string;
+      student_name: string;
+    }>(
+      `SELECT b.user_id, b.faculty_id, b.status, b.purpose, b.starts_at, b.ends_at,
+              b.hold_expires_at, b.last_nudged_at, r.name AS room_name, u.full_name AS student_name
+       FROM bookings b
+       JOIN booking_allocations a ON a.booking_id = b.id
+       JOIN resources r ON r.id = a.resource_id
+       JOIN users u ON u.id = b.user_id
+       WHERE b.id = $1 FOR UPDATE OF b`,
       [bookingId]
     );
-    if (!cur.rows[0]) throw new SlotLockError(404, { error: "Request not found." });
-    if (cur.rows[0].user_id !== actor.id && actor.role !== "admin") {
+    const row = cur.rows[0];
+    if (!row) throw new SlotLockError(404, { error: "Request not found." });
+    if (row.user_id !== actor.id && actor.role !== "admin") {
       throw new SlotLockError(403, { error: "You can only nudge your own request." });
     }
-    if (cur.rows[0].status !== "held") {
+    if (row.status !== "held") {
       throw new SlotLockError(409, { error: "Only pending requests can be nudged." });
+    }
+    if (row.last_nudged_at) {
+      const elapsedMs = Date.now() - new Date(row.last_nudged_at).getTime();
+      const cooldownMs = 2 * 60_000;
+      if (elapsedMs < cooldownMs) {
+        const waitSec = Math.ceil((cooldownMs - elapsedMs) / 1000);
+        throw new SlotLockError(429, {
+          error: `Reminder already sent. Try again in ${waitSec}s.`,
+        });
+      }
     }
 
     await client.query(
       `UPDATE bookings SET nudge_count = nudge_count + 1, last_nudged_at = now(), updated_at = now() WHERE id = $1`,
       [bookingId]
     );
-    await writeAudit(actor.fullName, actor.role, actor.id, "approval.nudged", "Sent reminder link to faculty in charge.", {
+
+    if (row.faculty_id) {
+      const appBaseUrl = (process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3005").replace(/\/$/, "");
+      const signedToken = createApprovalToken(
+        bookingId,
+        row.faculty_id,
+        row.hold_expires_at ? new Date(row.hold_expires_at).toISOString() : null
+      );
+      const signedUrl = `${appBaseUrl}/approve/${encodeURIComponent(signedToken)}`;
+      const when = formatIstRange12(new Date(row.starts_at).toISOString(), new Date(row.ends_at).toISOString());
+      await insertNoticeInTx(client, {
+        recipientId: row.faculty_id,
+        bookingId,
+        kind: "request_made",
+        text: `Reminder: ${formatNoticeText("request_made", {
+          roomName: row.room_name,
+          when,
+          purpose: row.purpose,
+          studentName: row.student_name,
+        })} Quick link: ${signedUrl}`,
+      });
+    }
+
+    await writeAudit(actor.fullName, actor.role, actor.id, "approval.nudged", "Re-queued reminder notice for faculty in charge.", {
       bookingId,
       client,
     });
