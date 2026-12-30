@@ -336,6 +336,21 @@ export function RequestFormContent({
         {conflict && (
           <div className="border border-alert text-alert p-3 radius space-y-2">
             <p className="text-[15px] font-semibold">{conflict.error}</p>
+            {(conflict.code === "QUOTA_EXCEEDED" || conflict.code === "STRIKE_SUSPENDED") && (
+              <div className="text-[14px] text-board flex flex-wrap items-center gap-2 pt-1">
+                <span>
+                  {conflict.code === "QUOTA_EXCEEDED"
+                    ? "Cancel an open request or wait for approval to free a slot."
+                    : "Review your strike dates or ask Room Office to clear one."}
+                </span>
+                <Link
+                  href="/bookings"
+                  className="font-semibold underline underline-offset-4 text-board hover:text-alert"
+                >
+                  Open My bookings
+                </Link>
+              </div>
+            )}
             {conflict.alternatives && conflict.alternatives.length > 0 && (
               <div className="flex flex-wrap gap-2">
                 {conflict.alternatives.map((alt) => (
@@ -345,7 +360,7 @@ export function RequestFormContent({
                     onClick={() => applyAlternative(alt)}
                     className="min-h-[44px] px-3 radius border border-board bg-paper text-board text-[15px] cursor-pointer active:bg-line"
                   >
-                    {alt.label}
+                    Switch to {alt.label}
                   </button>
                 ))}
               </div>
