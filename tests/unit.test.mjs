@@ -21,6 +21,7 @@ import {
   sanitizeNoticeText,
 } from "../src/lib/notice-templates.ts";
 import { isRetryableReadQuery } from "../src/lib/db.ts";
+import { createApprovalToken, verifyApprovalToken } from "../src/lib/approval-token.ts";
 
 describe("Cost estimator (pure)", () => {
   it("charges 0 on working day before 5 pm IST", () => {
@@ -240,5 +241,26 @@ describe("Transient DB retry safety", () => {
     assert.equal(isRetryableReadQuery("UPDATE notices SET sent_at = now() WHERE id = $1"), false);
     assert.equal(isRetryableReadQuery("DELETE FROM bookings"), false);
     assert.equal(isRetryableReadQuery("WITH d AS (DELETE FROM bookings RETURNING id) SELECT * FROM d"), false);
+  });
+});
+
+describe("Signed passwordless approval tokens", () => {
+  it("verifies valid tokens and rejects tampered or expired tokens", () => {
+    const now = Date.parse("2027-01-10T10:00:00Z");
+    const expiresIso = new Date(now + 3_600_000).toISOString();
+    const token = createApprovalToken("b-123", "f-456", expiresIso, now);
+
+    const ok = verifyApprovalToken(token, now + 10_000);
+    assert.equal(ok.valid, true);
+    if (ok.valid) {
+      assert.equal(ok.payload.bookingId, "b-123");
+      assert.equal(ok.payload.facultyId, "f-456");
+    }
+
+    const tampered = `${token.slice(0, -1)}${token.endsWith("a") ? "b" : "a"}`;
+    assert.equal(verifyApprovalToken(tampered, now + 10_000).valid, false);
+
+    const expired = verifyApprovalToken(token, now + 2 * 3_600_000);
+    assert.equal(expired.valid, false);
   });
 });

@@ -12,23 +12,25 @@ export function buildFacultyRequestUrl(bookingId: string): string {
   return `${getAppBaseUrl()}/requests?focus=${encodeURIComponent(bookingId)}`;
 }
 
-export function buildNudgeWhatsAppUrl(booking: BookingView): string {
+export function buildNudgeWhatsAppUrl(booking: BookingView, signedUrl?: string): string {
   const dateLabel = formatIstDateLabel(todayIstDate(new Date(booking.startsAt)));
-  const link = buildFacultyRequestUrl(booking.id);
+  const link = signedUrl || buildFacultyRequestUrl(booking.id);
   const text = [
     `Hello ${booking.facultyName ?? "Professor"},`,
     `Gentle reminder to review my room booking request:`,
     `${booking.roomName} · ${dateLabel}, ${formatIstRange12(booking.startsAt, booking.endsAt)}`,
     `Purpose: ${booking.purpose}`,
     `Student: ${booking.userName}${booking.rollNo ? ` (${booking.rollNo})` : ""}`,
-    `Approve or reject (faculty login required): ${link}`,
+    signedUrl
+      ? `Approve or reject (no login needed): ${link}`
+      : `Approve or reject (faculty login required): ${link}`,
   ].join("\n");
   return `https://wa.me/?text=${encodeURIComponent(text)}`;
 }
 
-export function buildNudgeMailtoUrl(booking: BookingView): string {
+export function buildNudgeMailtoUrl(booking: BookingView, signedUrl?: string): string {
   const dateLabel = formatIstDateLabel(todayIstDate(new Date(booking.startsAt)));
-  const link = buildFacultyRequestUrl(booking.id);
+  const link = signedUrl || buildFacultyRequestUrl(booking.id);
   const subject = `Room booking approval needed: ${booking.roomName} (${dateLabel})`;
   const body = [
     `Hello ${booking.facultyName ?? "Professor"},`,
@@ -39,7 +41,7 @@ export function buildNudgeMailtoUrl(booking: BookingView): string {
     `Purpose: ${booking.purpose}`,
     `Student: ${booking.userName}${booking.rollNo ? ` (${booking.rollNo})` : ""}, ${booking.department}`,
     ``,
-    `Open request (requires faculty login):`,
+    signedUrl ? `Open request (no login needed):` : `Open request (requires faculty login):`,
     link,
   ].join("\n");
   const to = booking.facultyEmail ? encodeURIComponent(booking.facultyEmail) : "";
