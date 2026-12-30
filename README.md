@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <strong>Live App:</strong> <em>Add Vercel Deployment URL</em> &nbsp;·&nbsp;
+  <strong>Live App:</strong> <a href="https://dvara-seven.vercel.app">https://dvara-seven.vercel.app</a> &nbsp;·&nbsp;
   <strong>Demo Video (2–5 min):</strong> <em>Add Demo Video Link</em>
 </p>
 
