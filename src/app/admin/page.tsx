@@ -481,7 +481,7 @@ export default function AdminPage() {
           </section>
 
           {/* Strikes */}
-          <section className="space-y-2">
+          <section id="strikes" className="space-y-2">
             <h2 className="text-[22px] font-bold text-board">Strikes</h2>
             <div className="border border-line bg-sheet divide-y divide-line">
               {strikes.length === 0 ? (

@@ -27,21 +27,21 @@ function activeStepIndex(status: BookingStatus): number {
 function statusWord(status: BookingStatus): string {
   switch (status) {
     case "held":
-      return "Pending";
+      return "Waiting for approval";
     case "confirmed":
       return "Approved";
     case "key_out":
-      return "Key out";
+      return "Key with you";
     case "returned":
       return "Returned";
     case "rejected":
-      return "Rejected";
+      return "Not approved";
     case "expired":
-      return "Expired";
+      return "Approval timed out";
     case "no_show":
-      return "No-show";
+      return "Missed pickup";
     case "displaced":
-      return "Displaced";
+      return "Released by office";
     case "cancelled":
       return "Cancelled";
     case "maintenance":
@@ -109,16 +109,31 @@ function MyBookingsInner() {
     }
   }
 
+  async function fetchSignedUrl(bookingId: string): Promise<string | undefined> {
+    try {
+      const res = await fetch(`/api/bookings/${bookingId}/approval-link`);
+      if (!res.ok) return undefined;
+      const data = await res.json();
+      return typeof data.url === "string" ? data.url : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
   async function handleNudge(booking: BookingView, channel: "wa" | "mail") {
+    const signedUrl = await fetchSignedUrl(booking.id);
     await fetch(`/api/bookings/${booking.id}/nudge`, { method: "POST" }).catch(() => {});
-    const url = channel === "wa" ? buildNudgeWhatsAppUrl(booking) : buildNudgeMailtoUrl(booking);
+    const url =
+      channel === "wa"
+        ? buildNudgeWhatsAppUrl(booking, signedUrl)
+        : buildNudgeMailtoUrl(booking, signedUrl);
     window.open(url, "_blank", "noopener,noreferrer");
-    notify("Reminder link opened");
+    notify(signedUrl ? "Approval link opened (no login needed)" : "Reminder link opened");
     void loadData();
   }
 
   async function handleCopyLink(booking: BookingView) {
-    const url = buildFacultyRequestUrl(booking.id);
+    const url = (await fetchSignedUrl(booking.id)) ?? buildFacultyRequestUrl(booking.id);
     try {
       await navigator.clipboard.writeText(url);
     } catch {
@@ -315,8 +330,8 @@ function MyBookingsInner() {
                         Key code {b.keyLocked ? "(locked — ask Admin to reissue)" : ""}
                       </p>
                       {b.keyValidFrom && b.keyValidUntil && b.status === "confirmed" && (
-                        <p className="text-[13px] text-board/70 tabular">
-                          Valid {formatIstTime12(b.keyValidFrom)}–{formatIstTime12(b.keyValidUntil)} with ID card
+                        <p className="text-[13px] text-board/75 tabular">
+                          Approved — collect key {formatIstTime12(b.keyValidFrom)}–{formatIstTime12(b.keyValidUntil)} at Security Desk (bring ID card)
                         </p>
                       )}
                     </div>
@@ -330,8 +345,8 @@ function MyBookingsInner() {
                 {b.status === "held" && b.holdExpiresAt && (
                   <div className="border-t border-line pt-3 space-y-2.5">
                     <p className="text-[15px] text-brass font-medium tabular">
-                      Waiting for {b.facultyName ?? "faculty"} ·{" "}
-                      {formatTimeRemaining(b.holdExpiresAt)}
+                      Waiting for {b.facultyName ?? "faculty"} — until{" "}
+                      {formatIstTime12(b.holdExpiresAt)} ({formatTimeRemaining(b.holdExpiresAt)})
                     </p>
                     <div className="flex flex-wrap gap-2">
                       <button
@@ -386,15 +401,25 @@ function MyBookingsInner() {
                 )}
 
                 {linkedStrike && (
-                  <p className="border border-alert text-alert p-3 text-[15px]">
-                    <strong>
-                      {linkedStrike.clearedAt ? "Strike cleared: " : "Strike issued: "}
-                    </strong>
-                    {linkedStrike.reason}
-                    {linkedStrike.clearedAt && linkedStrike.clearReason
-                      ? ` (cleared: ${linkedStrike.clearReason})`
-                      : ""}
-                  </p>
+                  <div className="border border-alert text-alert p-3 text-[15px] space-y-1.5">
+                    <p>
+                      <strong>
+                        {linkedStrike.clearedAt ? "Strike cleared: " : "Strike issued: "}
+                      </strong>
+                      {linkedStrike.reason}
+                      {linkedStrike.clearedAt && linkedStrike.clearReason
+                        ? ` (cleared: ${linkedStrike.clearReason})`
+                        : ""}
+                    </p>
+                    {!linkedStrike.clearedAt && (
+                      <Link
+                        href="/admin#strikes"
+                        className="inline-block text-[13px] font-semibold underline underline-offset-4 text-board hover:text-alert"
+                      >
+                        Think this is wrong? Ask Room Office
+                      </Link>
+                    )}
+                  </div>
                 )}
 
                 {/* Footer actions */}

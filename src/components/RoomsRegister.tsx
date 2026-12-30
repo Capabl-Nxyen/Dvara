@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import {
   formatIstDayShort,
   getIstDateRange,
+  istToIso,
   minutesFromGridStart,
   todayIstDate,
 } from "@/lib/time";
@@ -40,6 +41,11 @@ export function RoomsRegister({ initialDateIst }: { initialDateIst: string }) {
   const [selectedSlot, setSelectedSlot] = useState<FreeSlot | null>(null);
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
   const lastTriggerRef = useRef<HTMLButtonElement | null>(null);
+
+  // Search-by-need filter chips (seats, projector, time)
+  const [minSeats, setMinSeats] = useState<0 | 40 | 60 | 120>(0);
+  const [needProjector, setNeedProjector] = useState(false);
+  const [timeFilter, setTimeFilter] = useState<"any" | "18:00" | "20:00">("any");
 
   const dates = getIstDateRange(todayIstDate(), 7);
 
@@ -81,6 +87,25 @@ export function RoomsRegister({ initialDateIst }: { initialDateIst: string }) {
 
   const allRooms: Room[] = roomsData.map((d) => d.room);
   const selectedRoom = allRooms.find((r) => r.id === selectedRoomId) ?? null;
+
+  const hasFilters = minSeats > 0 || needProjector || timeFilter !== "any";
+  const matchesNeed = (entry: RoomRibbonData): boolean => {
+    if (minSeats > 0 && entry.room.capacity < minSeats) return false;
+    if (needProjector && !entry.room.hasProjector) return false;
+    if (timeFilter !== "any") {
+      const startMs = new Date(istToIso(dateIst, timeFilter)).getTime();
+      const endMs = startMs + 3_600_000;
+      const busy = entry.allocations.some(
+        (a) => startMs < new Date(a.effectiveUntil).getTime() && endMs > new Date(a.startsAt).getTime()
+      );
+      if (busy) return false;
+    }
+    return true;
+  };
+  const visibleRooms = hasFilters
+    ? [...roomsData].sort((a, b) => Number(matchesNeed(b)) - Number(matchesNeed(a)))
+    : roomsData;
+  const matchCount = hasFilters ? roomsData.filter(matchesNeed).length : roomsData.length;
 
   function openRoom(entry: RoomRibbonData, trigger?: HTMLButtonElement | null, slot?: FreeSlot) {
     if (trigger) lastTriggerRef.current = trigger;
@@ -133,6 +158,58 @@ export function RoomsRegister({ initialDateIst }: { initialDateIst: string }) {
         })}
       </div>
 
+      {/* Search by need: seats, projector, time */}
+      <div className="flex flex-wrap items-center gap-2 text-[13px]" role="group" aria-label="Filter rooms">
+        {([0, 40, 60, 120] as const).map((cap) => (
+          <button
+            key={cap}
+            type="button"
+            onClick={() => setMinSeats(cap)}
+            className={`min-h-[36px] px-3 radius border cursor-pointer ${
+              minSeats === cap
+                ? "bg-board text-sheet border-board font-semibold"
+                : "bg-sheet text-board border-line hover:border-board"
+            }`}
+          >
+            {cap === 0 ? "Any seats" : `${cap}+ seats`}
+          </button>
+        ))}
+        <button
+          type="button"
+          onClick={() => setNeedProjector((p) => !p)}
+          className={`min-h-[36px] px-3 radius border cursor-pointer ${
+            needProjector
+              ? "bg-board text-sheet border-board font-semibold"
+              : "bg-sheet text-board border-line hover:border-board"
+          }`}
+        >
+          Projector
+        </button>
+        {([
+          { id: "any", label: "Any time" },
+          { id: "18:00", label: "Free 6 pm" },
+          { id: "20:00", label: "Free 8 pm" },
+        ] as const).map((tf) => (
+          <button
+            key={tf.id}
+            type="button"
+            onClick={() => setTimeFilter(tf.id)}
+            className={`min-h-[36px] px-3 radius border cursor-pointer ${
+              timeFilter === tf.id
+                ? "bg-board text-sheet border-board font-semibold"
+                : "bg-sheet text-board border-line hover:border-board"
+            }`}
+          >
+            {tf.label}
+          </button>
+        ))}
+        {hasFilters && (
+          <span className="text-brass font-medium px-1">
+            {matchCount} matching {matchCount === 1 ? "room" : "rooms"}
+          </span>
+        )}
+      </div>
+
       {/* Pattern + word legend */}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-[13px] text-board/85 border-b border-line pb-3">
         <span className="inline-flex items-center gap-2">
@@ -181,15 +258,16 @@ export function RoomsRegister({ initialDateIst }: { initialDateIst: string }) {
                   </div>
                 </div>
               ))
-            : roomsData.map((entry) => {
+            : visibleRooms.map((entry) => {
                 const { room, allocations, freeRanges } = entry;
                 const isSelected = room.id === selectedRoomId;
+                const matched = !hasFilters || matchesNeed(entry);
                 return (
                   <div
                     key={room.id}
                     className={`px-4 py-4 space-y-3 ${
                       isSelected ? "md:border-l-4 md:border-l-board bg-paper/40" : ""
-                    }`}
+                    } ${!matched ? "opacity-45" : ""}`}
                   >
                     <button
                       type="button"

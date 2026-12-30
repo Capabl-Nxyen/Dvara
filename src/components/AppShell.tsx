@@ -55,7 +55,7 @@ const GUIDE_HIDDEN_KEY = "slotlock_guide_hidden";
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
-  const isDoorSign = pathname.startsWith("/room/");
+  const isDoorSign = pathname.startsWith("/room/") || pathname.startsWith("/approve/");
 
   const [user, setUser] = useState<SessionUser | null>(null);
   const [availableRoles, setAvailableRoles] = useState<SessionUser[]>([]);
@@ -69,6 +69,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [guideBookingId, setGuideBookingId] = useState<string | null>(null);
   const [guideBooking, setGuideBooking] = useState<GuideBookingState | null>(null);
   const [guideNote, setGuideNote] = useState<string | null>(null);
+  const [guideResetNotice, setGuideResetNotice] = useState(false);
 
   useEffect(() => {
     try {
@@ -95,9 +96,20 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       return;
     }
     const res = await fetch(`/api/bookings/${id}`);
+    if (res.status === 404) {
+      // Demo data refreshed (60-min idle or daily reset) — explain instead of silently vanishing
+      setGuideBooking(null);
+      setGuideBookingId(null);
+      setGuideResetNotice(true);
+      try {
+        localStorage.removeItem(GUIDE_STORAGE_KEY);
+      } catch {}
+      return;
+    }
     if (!res.ok) return;
     const data = await res.json();
     if (data.booking) {
+      setGuideResetNotice(false);
       setGuideBooking({
         id: data.booking.id,
         status: data.booking.status,
@@ -135,6 +147,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const registerGuideBooking = useCallback((id: string) => {
     setGuideBookingId(id);
     setGuideNote(null);
+    setGuideResetNotice(false);
     try {
       localStorage.setItem(GUIDE_STORAGE_KEY, id);
     } catch {
@@ -309,28 +322,30 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         )}
       </div>
 
-      {/* Slim guided path strip (DEMO_MODE only) */}
+      {/* Slim guided path strip (DEMO_MODE only) — collapsed to 1 line on mobile */}
       {demoMode && !guideHidden && (
         <div className="border-b border-line bg-paper">
-          <div className="max-w-[1120px] mx-auto px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-[13px]">
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-              <span className="text-board/75">Try the whole flow:</span>
+          <div className="max-w-[1120px] mx-auto px-4 py-1.5 sm:py-2 flex items-center justify-between gap-2 text-[13px]">
+            <div className="flex items-center gap-x-2.5 sm:gap-x-3 overflow-x-auto whitespace-nowrap min-w-0">
+              <span className="hidden sm:inline text-board/75">Try the whole flow:</span>
+              <span className="sm:hidden text-board/75">Guide:</span>
               {[
-                { step: 1 as const, label: "1 Request a room", done: step1Done },
-                { step: 2 as const, label: "2 Approve it", done: step2Done },
-                { step: 3 as const, label: "3 Give the key", done: step3Done },
-                { step: 4 as const, label: "4 Take it back", done: step4Done },
+                { step: 1 as const, label: "1 Request a room", shortLabel: "1 Request", done: step1Done },
+                { step: 2 as const, label: "2 Approve it", shortLabel: "2 Approve", done: step2Done },
+                { step: 3 as const, label: "3 Give the key", shortLabel: "3 Key", done: step3Done },
+                { step: 4 as const, label: "4 Take it back", shortLabel: "4 Return", done: step4Done },
               ].map((s) => (
                 <button
                   key={s.step}
                   type="button"
                   onClick={() => void goGuideStep(s.step)}
-                  className={`min-h-[32px] px-1 underline-offset-4 hover:underline cursor-pointer active:opacity-70 ${
+                  className={`min-h-[32px] px-1 underline-offset-4 hover:underline cursor-pointer active:opacity-70 shrink-0 ${
                     s.done ? "text-board font-semibold line-through" : "text-board"
                   }`}
                 >
                   {s.done ? "✓ " : ""}
-                  {s.label}
+                  <span className="hidden sm:inline">{s.label}</span>
+                  <span className="sm:hidden">{s.shortLabel}</span>
                 </button>
               ))}
             </div>
@@ -342,6 +357,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               Close
             </button>
           </div>
+          {guideResetNotice && (
+            <div className="max-w-[1120px] mx-auto px-4 pb-2 text-[13px] text-brass font-medium">
+              Demo data was refreshed — your earlier sample booking was cleared. Pick a room to start a fresh request.
+            </div>
+          )}
           {guideNote && (
             <div className="max-w-[1120px] mx-auto px-4 pb-2 text-[13px] text-brass">
               {guideNote}
