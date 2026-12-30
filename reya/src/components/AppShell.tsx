@@ -495,11 +495,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   }`}
                 >
                   <img
-                    src="/dvara-logo.png"
+                    src={isHomePage && !scrolled ? "/dvara-logo-light.png" : "/dvara-logo.png"}
                     alt="Dvara"
-                    className={`h-8 w-auto object-contain transition-all ${
-                      isHomePage && !scrolled ? "rounded bg-white/95 px-1.5 py-0.5" : ""
-                    }`}
+                    className="h-8 w-auto object-contain transition-all"
                   />
                   <span
                     className={`hidden sm:inline-block pl-2.5 text-[9.5px] font-bold tracking-widest uppercase border-l ${
