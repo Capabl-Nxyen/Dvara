@@ -573,7 +573,7 @@ export function RoomsRegister({ initialDateIst }: { initialDateIst: string }) {
               </div>
 
               <Link
-                href="/faculty"
+                href="/requests"
                 className="w-full min-h-[42px] px-4 py-2 rounded-lg bg-[#0B132B] hover:bg-[#1E293B] text-white text-[13.5px] font-bold inline-flex items-center justify-center transition-colors"
               >
                 Go to Pending Approvals &rarr;

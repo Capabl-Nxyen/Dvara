@@ -42,7 +42,7 @@ const DEMO_ROLES: Record<
     personaKey: "security",
     name: "Security Desk",
     email: "security@example.org",
-    idCode: "DESK-EXT-2240",
+    idCode: "KEY-DESK-01",
     scope: "Verify 6-digit key code on keypad, hand over brass keys, and log room return condition.",
     routeLabel: "Security Key Desk (/desk)",
   },

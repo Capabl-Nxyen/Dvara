@@ -1381,7 +1381,7 @@ export function Campus3DHome() {
             <div className="w-full max-w-[340px] bg-white border-2 border-[#0B132B] shadow-[8px_8px_0px_#0B132B] rounded-xl p-6 text-center">
               <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#E2E8F0]">
                 <span className="font-mono text-[10.5px] font-bold uppercase tracking-widest text-[#475569]">
-                  ACADEMIC BLOCK A
+                  BLOCK B · FIRST FLOOR
                 </span>
                 <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#CCFBF1] text-[#0F766E] border border-[#0F766E]/25 text-[10.5px] font-bold">
                   <span className="w-1.5 h-1.5 rounded-full bg-[#0F766E]" />
@@ -1390,7 +1390,7 @@ export function Campus3DHome() {
               </div>
 
               <h3 className="mt-4 text-3xl font-black tracking-tight text-[#0B132B]">
-                ROOM A-104
+                LH-3
               </h3>
               <p className="text-[12px] font-medium text-[#475569] mt-0.5">
                 60 Seats · Projector &amp; AV Ready
@@ -1402,7 +1402,7 @@ export function Campus3DHome() {
                   viewBox="0 0 21 21"
                   className="w-40 h-40"
                   role="img"
-                  aria-label="Sample Door QR code for Room A-104"
+                  aria-label="Sample Door QR code for LH-3"
                 >
                   <rect width="21" height="21" fill="#FFFFFF" />
                   {/* Top-left finder */}
@@ -1712,7 +1712,7 @@ export function Campus3DHome() {
                 CAMPUS OPERATIONS
               </p>
               <p className="mt-3 text-sm text-slate-300">
-                Security Desk Ext: <span className="font-mono font-semibold text-white">2240</span>
+                7 bookable rooms: <span className="font-mono font-semibold text-white">LH-1–LH-6, Seminar Hall</span>
               </p>
               <Link
                 href="/login"

@@ -471,8 +471,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     <span className="w-1.5 h-1.5 rounded-full bg-[#0F766E] inline-block" />
                     LIVE SYNC: ACTIVE
                   </span>
-                  <span className="mx-3 text-white/30">|</span>
-                  <span>SECURITY DESK EXT: 2240</span>
                 </p>
               </div>
             )}
