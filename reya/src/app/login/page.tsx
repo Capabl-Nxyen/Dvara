@@ -51,17 +51,54 @@ const DEMO_ROLES: Record<
 export default function LoginPage() {
   const { switchPersona, user, loggedOut, logout } = useSession();
   const [selectedTab, setSelectedTab] = useState<RoleTab>("student");
-  const [filled, setFilled] = useState(false);
+  const [email, setEmail] = useState("");
+  const [personaName, setPersonaName] = useState("");
+  const [idCode, setIdCode] = useState("");
+  const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   const active = DEMO_ROLES[selectedTab];
 
   const handleSelectTab = (tab: RoleTab) => {
     setSelectedTab(tab);
-    setFilled(false);
+    setEmail("");
+    setPersonaName("");
+    setIdCode("");
+    setError(null);
   };
 
-  const handleSignIn = async () => {
+  const handleFillDemo = () => {
+    setEmail(active.email);
+    setPersonaName(active.name);
+    setIdCode(active.idCode);
+    setError(null);
+  };
+
+  const handleSignIn = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    const trimmedEmail = email.trim().toLowerCase();
+    const trimmedName = personaName.trim().toLowerCase();
+    const trimmedId = idCode.trim().toLowerCase();
+
+    if (!trimmedEmail || !trimmedName || !trimmedId) {
+      setError(
+        `Please enter the ${active.label} demo credentials or click "Fill Demo Credentials" before signing in.`
+      );
+      return;
+    }
+
+    if (
+      trimmedEmail !== active.email.toLowerCase() ||
+      trimmedName !== active.name.toLowerCase() ||
+      trimmedId !== active.idCode.toLowerCase()
+    ) {
+      setError(
+        `Those credentials don't match the ${active.label} demo account. Click "Fill Demo Credentials" to auto-fill.`
+      );
+      return;
+    }
+
+    setError(null);
     setSubmitting(true);
     try {
       await switchPersona(active.personaKey);
@@ -117,7 +154,11 @@ export default function LoginPage() {
         </div>
 
         {/* Right Side — Crisp Role Selector Tabs */}
-        <div className="md:col-span-7 p-7 sm:p-8 flex flex-col justify-between gap-6">
+        <form
+          onSubmit={(e) => void handleSignIn(e)}
+          noValidate
+          className="md:col-span-7 p-7 sm:p-8 flex flex-col justify-between gap-6"
+        >
           <div>
             <div className="flex items-center justify-between gap-2">
               <h2 className="text-lg font-bold text-[#14213D]">Portal Sign In</h2>
@@ -156,47 +197,92 @@ export default function LoginPage() {
               })}
             </div>
 
-            {/* Credentials Form Preview */}
+            {/* Credentials Form */}
             <div className="mt-5 space-y-3.5">
               <div>
-                <label className="block text-[11.5px] font-bold uppercase tracking-wider text-[#525D73] mb-1">
+                <label
+                  htmlFor="login-email"
+                  className="block text-[11.5px] font-bold uppercase tracking-wider text-[#525D73] mb-1"
+                >
                   Institutional Email
                 </label>
                 <input
+                  id="login-email"
                   type="email"
-                  readOnly
-                  value={filled ? active.email : ""}
+                  value={email}
+                  onChange={(e) => {
+                    setEmail(e.target.value);
+                    if (error) setError(null);
+                  }}
                   placeholder={active.email}
-                  className="w-full px-3.5 py-2.5 rounded-md border border-[#DDD5C7] bg-[#F4EFE6]/60 text-[14px] font-mono text-[#14213D]"
+                  autoComplete="off"
+                  className={`w-full px-3.5 py-2.5 rounded-md border text-[14px] font-mono text-[#14213D] bg-white focus:outline-none focus:ring-2 focus:ring-[#14213D]/20 transition-colors ${
+                    error && !email.trim()
+                      ? "border-[#B42318] bg-[#FEF3F2]"
+                      : "border-[#DDD5C7] focus:border-[#14213D]"
+                  }`}
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-[11.5px] font-bold uppercase tracking-wider text-[#525D73] mb-1">
+                  <label
+                    htmlFor="login-persona"
+                    className="block text-[11.5px] font-bold uppercase tracking-wider text-[#525D73] mb-1"
+                  >
                     Persona
                   </label>
                   <input
+                    id="login-persona"
                     type="text"
-                    readOnly
-                    value={filled ? active.name : ""}
+                    value={personaName}
+                    onChange={(e) => {
+                      setPersonaName(e.target.value);
+                      if (error) setError(null);
+                    }}
                     placeholder={active.name}
-                    className="w-full px-3.5 py-2 rounded-md border border-[#DDD5C7] bg-[#F4EFE6]/60 text-[13.5px] text-[#14213D]"
+                    autoComplete="off"
+                    className={`w-full px-3.5 py-2 rounded-md border text-[13.5px] text-[#14213D] bg-white focus:outline-none focus:ring-2 focus:ring-[#14213D]/20 transition-colors ${
+                      error && !personaName.trim()
+                        ? "border-[#B42318] bg-[#FEF3F2]"
+                        : "border-[#DDD5C7] focus:border-[#14213D]"
+                    }`}
                   />
                 </div>
                 <div>
-                  <label className="block text-[11.5px] font-bold uppercase tracking-wider text-[#525D73] mb-1">
-                    ID / Ext
+                  <label
+                    htmlFor="login-id-code"
+                    className="block text-[11.5px] font-bold uppercase tracking-wider text-[#525D73] mb-1"
+                  >
+                    ID Code
                   </label>
                   <input
+                    id="login-id-code"
                     type="text"
-                    readOnly
-                    value={filled ? active.idCode : ""}
+                    value={idCode}
+                    onChange={(e) => {
+                      setIdCode(e.target.value);
+                      if (error) setError(null);
+                    }}
                     placeholder={active.idCode}
-                    className="w-full px-3.5 py-2 rounded-md border border-[#DDD5C7] bg-[#F4EFE6]/60 text-[13.5px] font-mono text-[#14213D]"
+                    autoComplete="off"
+                    className={`w-full px-3.5 py-2 rounded-md border text-[13.5px] font-mono text-[#14213D] bg-white focus:outline-none focus:ring-2 focus:ring-[#14213D]/20 transition-colors ${
+                      error && !idCode.trim()
+                        ? "border-[#B42318] bg-[#FEF3F2]"
+                        : "border-[#DDD5C7] focus:border-[#14213D]"
+                    }`}
                   />
                 </div>
               </div>
+
+              {error && (
+                <div
+                  role="alert"
+                  className="p-3 rounded-md border border-[#B42318]/40 bg-[#FEF3F2] text-[12.5px] font-medium text-[#B42318]"
+                >
+                  {error}
+                </div>
+              )}
 
               <div className="p-3 rounded-md border border-[#DDD5C7] bg-[#F4EFE6] text-[12.5px] text-[#14213D]">
                 <span className="font-bold">Access scope:</span> {active.scope}
@@ -207,22 +293,21 @@ export default function LoginPage() {
           <div className="flex flex-wrap items-center gap-3 pt-2">
             <button
               type="button"
-              onClick={() => setFilled(true)}
+              onClick={handleFillDemo}
               className="min-h-[42px] px-4 py-2 rounded-md border-2 border-[#14213D] bg-white hover:bg-[#F4EFE6] text-[#14213D] text-[13.5px] font-bold cursor-pointer transition-colors"
             >
               Fill Demo Credentials
             </button>
 
             <button
-              type="button"
+              type="submit"
               disabled={submitting}
-              onClick={() => void handleSignIn()}
               className="min-h-[42px] flex-1 px-5 py-2 rounded-md bg-[#E84A27] hover:bg-[#CF3D1D] text-white text-[14px] font-bold border-2 border-[#0B132B] shadow-[3px_3px_0px_#0B132B] cursor-pointer transition-colors disabled:opacity-60"
             >
               {submitting ? "Signing in..." : `Sign in as ${active.label} →`}
             </button>
           </div>
-        </div>
+        </form>
       </div>
     </div>
   );
