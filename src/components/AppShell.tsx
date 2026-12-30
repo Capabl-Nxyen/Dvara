@@ -54,6 +54,36 @@ function defaultHomeForRole(role: UserRole): string {
 
 const GUIDE_STORAGE_KEY = "slotlock_guide_booking_id";
 
+/** Plays a short, pleasant two-tone chime via Web Audio API (zero external audio files). */
+function playNotificationBeep() {
+  try {
+    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(660, now);
+    osc.frequency.setValueAtTime(880, now + 0.11);
+
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.exponentialRampToValueAtTime(0.14, now + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
+
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.32);
+    window.setTimeout(() => {
+      void ctx.close().catch(() => {});
+    }, 500);
+  } catch {
+    // Browser blocked autoplay before user interaction
+  }
+}
+
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
@@ -69,34 +99,74 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     notices: 0,
   });
   const [menuOpen, setMenuOpen] = useState(false);
+  const [otherTabUser, setOtherTabUser] = useState<string | null>(null);
   const [toast, setToast] = useState<{ message: string; tone: "board" | "alert" } | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const tabUserIdRef = useRef<string | null>(null);
+  const prevCountsRef = useRef<NavCounts | null>(null);
 
-  const loadMe = useCallback(async () => {
+  const notify = useCallback((message: string, tone: "board" | "alert" = "board") => {
+    setToast({ message, tone });
+    window.setTimeout(() => {
+      setToast((prev) => (prev?.message === message ? null : prev));
+    }, 4200);
+  }, []);
+
+  const loadMe = useCallback(async (isPoll = false) => {
     try {
       const res = await fetch("/api/auth/me", { cache: "no-store" });
       if (!res.ok) return;
       const data = await res.json();
-      setUser(data.user);
+      const incomingUser: SessionUser | undefined = data.user;
+      const incomingCounts: NavCounts | undefined = data.navCounts;
+
+      if (incomingUser) {
+        if (isPoll && tabUserIdRef.current && incomingUser.id !== tabUserIdRef.current) {
+          // Another browser tab changed the shared cookie — do NOT hijack this tab!
+          setOtherTabUser(incomingUser.fullName);
+          return;
+        }
+        setOtherTabUser(null);
+        tabUserIdRef.current = incomingUser.id;
+        setUser(incomingUser);
+      }
       setDemoMode(Boolean(data.demoMode));
       setAvailableRoles(data.availableRoles ?? []);
-      if (data.navCounts) setNavCounts(data.navCounts);
+
+      if (incomingCounts) {
+        const prev = prevCountsRef.current;
+        if (isPoll && prev) {
+          if (incomingCounts.notices > prev.notices) {
+            playNotificationBeep();
+            notify("New update — check Notices");
+          } else if (
+            incomingUser &&
+            (incomingUser.role === "faculty" || incomingUser.role === "admin") &&
+            incomingCounts.requests > prev.requests
+          ) {
+            playNotificationBeep();
+            notify("New room request received");
+          }
+        }
+        prevCountsRef.current = incomingCounts;
+        setNavCounts(incomingCounts);
+      }
     } catch {
       // ignore transient offline ticks
     }
-  }, []);
+  }, [notify]);
 
   useEffect(() => {
     if (isStandalone) return;
-    void loadMe();
+    void loadMe(false);
   }, [loadMe, refreshKey, isStandalone]);
 
   // Fast 3-second poll for unread notices / pending requests count (pauses when tab is hidden)
   useEffect(() => {
     if (isStandalone) return;
     const id = window.setInterval(() => {
-      if (!document.hidden) void loadMe();
+      if (!document.hidden) void loadMe(true);
     }, 3_000);
     return () => window.clearInterval(id);
   }, [loadMe, isStandalone]);
@@ -120,13 +190,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     };
   }, [menuOpen]);
 
-  const notify = useCallback((message: string, tone: "board" | "alert" = "board") => {
-    setToast({ message, tone });
-    window.setTimeout(() => {
-      setToast((prev) => (prev?.message === message ? null : prev));
-    }, 3600);
-  }, []);
-
   const bumpRefresh = useCallback(() => setRefreshKey((k) => k + 1), []);
 
   const registerGuideBooking = useCallback((id: string) => {
@@ -149,6 +212,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         return;
       }
       const data = await res.json();
+      tabUserIdRef.current = data.user.id;
+      prevCountsRef.current = null;
+      setOtherTabUser(null);
       setUser(data.user);
       setMenuOpen(false);
       setRefreshKey((k) => k + 1);
@@ -395,7 +461,23 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </nav>
       </header>
 
-      <main className="flex-1 w-full max-w-[1120px] mx-auto px-4 py-6">{children}</main>
+      <main className="flex-1 w-full max-w-[1120px] mx-auto px-4 py-6">
+        {otherTabUser && (
+          <div className="mb-4 border border-brass bg-paper px-4 py-2.5 radius flex flex-wrap items-center justify-between gap-2 text-[14px] text-board">
+            <span>
+              Another tab signed in as <strong>{otherTabUser}</strong>. Use an Incognito window to keep two accounts open side by side.
+            </span>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="font-semibold underline underline-offset-4 text-brass cursor-pointer shrink-0"
+            >
+              Sync this tab
+            </button>
+          </div>
+        )}
+        {children}
+      </main>
 
       <footer className="border-t border-line mt-12">
         <div className="max-w-[1120px] mx-auto px-4 py-4 flex flex-wrap items-center justify-between gap-3 text-[13px] text-board/75">

@@ -12,7 +12,7 @@ import {
   todayIstDate,
 } from "@/lib/time";
 import type { BookingStatus, BookingView, StudentStanding } from "@/lib/types";
-import { buildFacultyRequestUrl, buildNudgeMailtoUrl, buildNudgeWhatsAppUrl } from "@/lib/whatsapp";
+import { buildFacultyRequestUrl, buildNudgeMailtoUrl, buildNudgeWhatsAppUrl, isValidShareUrl } from "@/lib/whatsapp";
 
 const STEPS = ["Requested", "Approved", "Key out", "Returned"] as const;
 
@@ -52,7 +52,7 @@ function statusWord(status: BookingStatus): string {
 function MyBookingsInner() {
   const params = useSearchParams();
   const focusId = params.get("focus");
-  const { user, demoMode, notify, refreshKey } = useSession();
+  const { user, notify, refreshKey } = useSession();
   const [bookings, setBookings] = useState<BookingView[]>([]);
   const [standing, setStanding] = useState<StudentStanding | null>(null);
   const [loading, setLoading] = useState(true);
@@ -135,9 +135,19 @@ function MyBookingsInner() {
   }
 
   function handleNudge(booking: BookingView, channel: "wa" | "mail") {
+    const targetLink = buildFacultyRequestUrl(booking.id);
+    if (!isValidShareUrl(targetLink)) {
+      notify("Invalid request link — could not open.", "alert");
+      return;
+    }
     const url = channel === "wa" ? buildNudgeWhatsAppUrl(booking) : buildNudgeMailtoUrl(booking);
     window.open(url, "_blank", "noopener,noreferrer");
-    notify("Reminder link opened (faculty login required)");
+    const isLocal = targetLink.includes("localhost");
+    notify(
+      isLocal && channel === "wa"
+        ? "WhatsApp opened (localhost link won't be clickable until deployed)"
+        : "Reminder message opened"
+    );
   }
 
   async function handleCopyLink(booking: BookingView) {
@@ -403,14 +413,6 @@ function MyBookingsInner() {
                       >
                         Copy link
                       </button>
-                      {demoMode && (
-                        <Link
-                          href={`/requests?focus=${encodeURIComponent(b.id)}`}
-                          className="min-h-[44px] px-3.5 radius border border-brass text-brass inline-flex items-center text-[15px] font-medium"
-                        >
-                          Demo inbox
-                        </Link>
-                      )}
                     </div>
                   </div>
                 )}
