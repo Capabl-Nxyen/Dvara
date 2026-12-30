@@ -1,20 +1,12 @@
-import { Suspense } from "react";
 import type { Metadata } from "next";
-import { RoomsRegister } from "@/components/RoomsRegister";
-import { todayIstDate } from "@/lib/time";
-
-export const dynamic = "force-dynamic";
+import { Campus3DHome } from "@/components/Campus3DHome";
 
 export const metadata: Metadata = {
-  title: "Rooms",
+  title: "Home — IIT Hyderabad 3D Campus",
   description:
-    "View lecture-hall classroom availability from 8 am to 10 pm and request a room with faculty approval.",
+    "Explore the interactive 3D IIT Hyderabad campus cutaway map and open the lecture-hall room register.",
 };
 
 export default function HomePage() {
-  return (
-    <Suspense fallback={<div className="skeleton h-48 w-full" />}>
-      <RoomsRegister initialDateIst={todayIstDate()} />
-    </Suspense>
-  );
+  return <Campus3DHome />;
 }

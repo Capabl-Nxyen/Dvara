@@ -16,16 +16,24 @@ export function DoorSignView({ roomSlug }: { roomSlug: string }) {
 
   const load = useCallback(async () => {
     try {
-      const res = await fetch(`/api/rooms/${encodeURIComponent(roomSlug)}/door`);
-      const json = await res.json();
+      const res = await fetch(`/api/rooms/${encodeURIComponent(roomSlug)}/door`, {
+        cache: "no-store",
+      });
       if (!res.ok) {
-        setError(json.error ?? "Room not found.");
+        setData(null);
+        setError(
+          res.status === 404
+            ? "Room not found in the register."
+            : "Can't load room status right now. Please try again."
+        );
         return;
       }
+      const json = await res.json();
       setError(null);
       setData(json as DoorSignData);
     } catch {
-      setError("Could not refresh door sign.");
+      setData(null);
+      setError("Can't load room status right now. Please try again.");
     }
   }, [roomSlug]);
 
@@ -84,12 +92,27 @@ export function DoorSignView({ roomSlug }: { roomSlug: string }) {
 
   return (
     <main className="max-w-[1120px] mx-auto px-6 py-8 sm:py-12 space-y-8">
-      <div className="flex flex-wrap items-baseline justify-between gap-4 border-b border-line pb-4">
-        <h1 className="text-[34px] font-bold text-board">{data.room.name}</h1>
-        <p className="text-[17px] text-board/75">
-          {data.room.capacity} seats{data.room.hasProjector ? ", projector" : ""} ·{" "}
-          {data.room.locationLabel}
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-line pb-4">
+        <div>
+          <h1 className="text-[34px] font-bold text-board">{data.room.name}</h1>
+          <p className="text-[15px] text-board/75">
+            {data.room.capacity} seats{data.room.hasProjector ? ", projector" : ""} · {data.room.locationLabel}
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <Link
+            href={`/rooms?room=${encodeURIComponent(data.room.slug)}`}
+            className="min-h-[42px] px-4 py-2 rounded-md bg-[#E84A27] hover:bg-[#d13f20] text-white text-[14px] font-bold inline-flex items-center transition-colors"
+          >
+            Request Room &rarr;
+          </Link>
+          <Link
+            href="/rooms"
+            className="min-h-[42px] px-4 py-2 rounded-md border border-[#E2E8F0] bg-white hover:bg-[#FAFAFA] text-[#0B132B] text-[14px] font-bold inline-flex items-center"
+          >
+            All Rooms
+          </Link>
+        </div>
       </div>
 
       {/* Primary 56px+ status line */}

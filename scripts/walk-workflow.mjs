@@ -382,8 +382,11 @@ async function main() {
   const expId = rebookAfterReject.data.booking.id;
   await pool.query(`UPDATE bookings SET hold_expires_at = now() - interval '2 minutes' WHERE id = $1`, [expId]);
   const sweepRes = await http("POST", "/api/admin/sweep", undefined, admin.cookie);
-  show("8a. No answer -> lazy sweep expires hold", sweepRes);
-  assert.equal(sweepRes.data.expiredHoldIds.includes(expId), true);
+  const expRow = await pool.query(`SELECT status FROM bookings WHERE id = $1`, [expId]);
+  show("8a. No answer -> lazy sweep expires hold", sweepRes, () => ({
+    bookingStatus: expRow.rows[0]?.status,
+  }));
+  assert.equal(expRow.rows[0]?.status, "expired");
 
   const rebookAfterExpire = await http(
     "POST",

@@ -1,559 +1,612 @@
 "use client";
 
-import { Suspense, useCallback, useEffect, useState } from "react";
-import { useSearchParams } from "next/navigation";
+import { useCallback, useEffect, useState } from "react";
 import { useSession } from "@/components/AppShell";
-import { formatIstRange12, formatIstTime12 } from "@/lib/time";
-import type { BookingView, RoomCondition } from "@/lib/types";
-
-const DIGITS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "Clear", "0", "Back"] as const;
+import type { BookingView } from "@/lib/types";
 
 type DeskLang = "en" | "hi" | "te";
+type ReturnConditionChoice = "clean" | "messy";
 
-const DESK_TEXT: Record<
+interface ReadyHandover {
+  id: string;
+  code: string;
+  studentName: string;
+  rollNo: string;
+  roomName: string;
+  building: string;
+  timeSlot: string;
+}
+
+interface ActiveKeyOut {
+  id: string;
+  roomLabel: string;
+  holderName: string;
+  statusText: string;
+  isOverdue: boolean;
+}
+
+interface ReturnedLog {
+  id: string;
+  roomLabel: string;
+  condition: ReturnConditionChoice;
+  returnedAt: string;
+}
+
+const TRANSLATIONS: Record<
   DeskLang,
   {
+    kicker: string;
     title: string;
     subtitle: string;
-    giveKey: string;
-    takeBack: string;
-    codeLabel: string;
-    handoverConfirm: string;
-    keyGiven: string;
-    keyReturned: string;
-    fine: string;
-    notCleaned: string;
-    damaged: string;
-    condition: string;
+    leftTitle: string;
+    rightTitle: string;
+    clear: string;
+    back: string;
+    checkId: string;
+    handOverBtn: string;
+    invalidCode: string;
+    returnKey: string;
+    roomClean: string;
+    leftMessy: string;
+    confirmReturn: string;
+    cancel: string;
+    dueIn18: string;
+    overdue4: string;
+    justNow: string;
+    returnedTitle: string;
   }
 > = {
   en: {
-    title: "Key desk",
-    subtitle: "Check ID card, verify room & student, enter 6-digit code.",
-    giveKey: "Give key",
-    takeBack: "Take key back",
-    codeLabel: "6-digit code",
-    handoverConfirm: "Hand over key to",
-    keyGiven: "Key given",
-    keyReturned: "Key taken back",
-    fine: "Fine",
-    notCleaned: "Not cleaned",
-    damaged: "Damaged",
-    condition: "Room condition",
+    kicker: "Security Desk Terminal",
+    title: "Key Handover & Return",
+    subtitle: "Enter the student's 6-digit code to verify and hand over the physical key.",
+    leftTitle: "6-Digit Code Handover",
+    rightTitle: "Active Keys Out",
+    clear: "Clear",
+    back: "Back",
+    checkId: "Check IITH ID Card before handover",
+    handOverBtn: "Hand Over Physical Key",
+    invalidCode: "No matching approved booking for this 6-digit code.",
+    returnKey: "Return Key",
+    roomClean: "Room Left Clean",
+    leftMessy: "Left Messy / Damaged",
+    confirmReturn: "Confirm Return",
+    cancel: "Cancel",
+    dueIn18: "Due in 18m",
+    overdue4: "Overdue by 4m",
+    justNow: "Due in 2h",
+    returnedTitle: "Recently Returned",
   },
   hi: {
-    title: "चाबी डेस्क",
-    subtitle: "आईडी कार्ड देखें, कमरा और छात्र का नाम जांचें, 6-अंक का कोड डालें।",
-    giveKey: "चाबी दें",
-    takeBack: "चाबी वापस लें",
-    codeLabel: "6-अंक का कोड",
-    handoverConfirm: "चाबी किसे दें:",
-    keyGiven: "चाबी दे दी गई",
-    keyReturned: "चाबी वापस ली गई",
-    fine: "ठीक है",
-    notCleaned: "साफ़ नहीं",
-    damaged: "क्षतिग्रस्त",
-    condition: "कमरे की स्थिति",
+    kicker: "सुरक्षा डेस्क टर्मिनल",
+    title: "चाबी हैंडओवर और वापसी",
+    subtitle: "सत्यापित करने और चाबी देने के लिए छात्र का 6-अंकीय कोड दर्ज करें।",
+    leftTitle: "6-अंकीय कोड हैंडओवर",
+    rightTitle: "वर्तमान में बाहर चाबियाँ",
+    clear: "साफ़ करें",
+    back: "हटाएँ",
+    checkId: "चाबी देने से पहले IITH आईडी कार्ड जांचें",
+    handOverBtn: "चाबी सौंपें",
+    invalidCode: "इस 6-अंकीय कोड के लिए कोई स्वीकृत बुकिंग नहीं मिली।",
+    returnKey: "चाबी वापस लें",
+    roomClean: "कमरा साफ़ है",
+    leftMessy: "गंदा / क्षतिग्रस्त",
+    confirmReturn: "वापसी की पुष्टि करें",
+    cancel: "रद्द करें",
+    dueIn18: "18 मिनट शेष",
+    overdue4: "4 मिनट देरी से",
+    justNow: "2 घंटे शेष",
+    returnedTitle: "हाल ही में वापस की गई",
   },
   te: {
-    title: "తాళం డెస్క్",
-    subtitle: "ఐడీ కార్డ్ చూడండి, గది మరియు విద్యార్థి పేరు తనిఖీ చేసి 6-అంకెల కోడ్ నమోదు చేయండి.",
-    giveKey: "తాళం ఇవ్వండి",
-    takeBack: "తాళం తిరిగి తీసుకోండి",
-    codeLabel: "6-అంకెల కోడ్",
-    handoverConfirm: "తాళం ఎవరికి ఇవ్వాలి:",
-    keyGiven: "తాళం ఇవ్వబడింది",
-    keyReturned: "తాళం తిరిగి తీసుకోబడింది",
-    fine: "బాగుంది",
-    notCleaned: "శుభ్రం లేదు",
-    damaged: "దెబ్బతింది",
-    condition: "గది పరిస్థితి",
+    kicker: "సెక్యూరిటీ డెస్క్ టెర్మినల్",
+    title: "తాళం హ్యాండోవర్ & రిటర్న్",
+    subtitle: "ధృవీకరించి తాళం ఇవ్వడానికి విద్యార్థి 6-అంకెల కోడ్ నమోదు చేయండి.",
+    leftTitle: "6-అంకెల కోడ్ హ్యాండోవర్",
+    rightTitle: "బయట ఉన్న తాళాలు",
+    clear: "క్లియర్",
+    back: "బ్యాక్",
+    checkId: "తాళం ఇచ్చే ముందు IITH ఐడీ కార్డ్ తనిఖీ చేయండి",
+    handOverBtn: "తాళం ఇవ్వండి",
+    invalidCode: "ఈ 6-అంకెల కోడ్‌కు ఆమోదించిన బుకింగ్ లేదు.",
+    returnKey: "తాళం తిరిగి తీసుకోండి",
+    roomClean: "గది శుభ్రంగా ఉంది",
+    leftMessy: "అపరిశుభ్రం / దెబ్బతింది",
+    confirmReturn: "రిటర్న్ నిర్ధారించండి",
+    cancel: "రద్దు చేయండి",
+    dueIn18: "18 నిమిషాల్లో గడువు",
+    overdue4: "4 నిమిషాలు ఆలస్యం",
+    justNow: "2 గంటల గడువు",
+    returnedTitle: "ఇటీవల తిరిగి ఇచ్చినవి",
   },
 };
 
-function SecurityDeskInner() {
-  const searchParams = useSearchParams();
-  const focusId = searchParams.get("focus");
-  const { user, switchRole, notify, refreshKey, bumpRefresh } = useSession();
+const KEYPAD_KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "Clear", "0", "Back"] as const;
 
-  const [bookings, setBookings] = useState<BookingView[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [code, setCode] = useState("");
-  const [returnMode, setReturnMode] = useState(false);
-  const [condition, setCondition] = useState<RoomCondition>("fine");
-  const [note, setNote] = useState("");
-  const [errorText, setErrorText] = useState<string | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
+export default function SecurityDeskPage() {
+  const { notify, bumpRefresh } = useSession();
   const [lang, setLang] = useState<DeskLang>("en");
-  const [flash, setFlash] = useState<{ tone: "ok" | "err"; title: string; detail?: string } | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [code, setCode] = useState("");
+  const [readyHandovers, setReadyHandovers] = useState<ReadyHandover[]>([]);
+  const [handedIds, setHandedIds] = useState<string[]>([]);
+  const [activeKeysOut, setActiveKeysOut] = useState<ActiveKeyOut[]>([]);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadingDesk, setLoadingDesk] = useState(true);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [returningId, setReturningId] = useState<string | null>(null);
+  const [returnChoice, setReturnChoice] = useState<ReturnConditionChoice>("clean");
+  const [returnedLogs, setReturnedLogs] = useState<ReturnedLog[]>([]);
 
-  const t = DESK_TEXT[lang];
-
-  const canOperate = user?.role === "security" || user?.role === "admin";
-
-  const loadDesk = useCallback(async () => {
-    if (!canOperate) {
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
+  const loadLiveDesk = useCallback(async () => {
+    setLoadingDesk(true);
     setLoadError(null);
+    let timeout: number | undefined;
     try {
-      const res = await fetch("/api/bookings?desk=true");
+      const controller = new AbortController();
+      timeout = window.setTimeout(() => controller.abort(), 5000);
+      const res = await fetch("/api/bookings?desk=true", {
+        cache: "no-store",
+        signal: controller.signal,
+      });
+      window.clearTimeout(timeout);
+      timeout = undefined;
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        const d = await res.json().catch(() => ({}));
-        setLoadError(d.error ?? `Could not load handovers (HTTP ${res.status}).`);
+        setReadyHandovers([]);
+        setActiveKeysOut([]);
+        setLoadError(data?.error ?? `Could not load desk queue (HTTP ${res.status}).`);
         return;
       }
-      const data = await res.json();
       const list: BookingView[] = Array.isArray(data.bookings) ? data.bookings : [];
-      setBookings(list);
-      setSelectedId((curr) => {
-        if (focusId && list.some((b) => b.id === focusId)) return focusId;
-        if (curr && list.some((b) => b.id === curr)) return curr;
-        return list[0]?.id ?? null;
-      });
+
+      const confirmed = list
+        .filter((b) => b.status === "confirmed" && b.keyCode)
+        .map((b) => ({
+          id: b.id,
+          code: b.keyCode as string,
+          studentName: b.userName,
+          rollNo: b.rollNo ?? "—",
+          roomName: b.roomName,
+          building: b.roomLocation,
+          timeSlot: new Date(b.startsAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+        }));
+      const out = list
+        .filter((b) => b.status === "key_out")
+        .map((b) => ({
+          id: b.id,
+          roomLabel: `${b.roomLocation} · ${b.roomName}`,
+          holderName: b.userName,
+          statusText: b.isOverdue ? "overdue4" : "due18",
+          isOverdue: b.isOverdue,
+        }));
+      setReadyHandovers(confirmed);
+      setActiveKeysOut(out);
     } catch (err) {
-      setLoadError(err instanceof Error ? err.message : "Could not load handovers.");
+      if (timeout !== undefined) window.clearTimeout(timeout);
+      const isAbort = err instanceof DOMException && err.name === "AbortError";
+      setReadyHandovers([]);
+      setActiveKeysOut([]);
+      setLoadError(
+        isAbort
+          ? "Security Desk request timed out. Please try again."
+          : "Could not reach the server to load key handovers."
+      );
     } finally {
-      setLoading(false);
-    }
-  }, [canOperate, focusId]);
-
-  useEffect(() => {
-    void loadDesk();
-  }, [loadDesk, refreshKey]);
-
-  const selected = bookings.find((b) => b.id === selectedId) ?? null;
-
-  const pressKey = useCallback((key: string) => {
-    setErrorText(null);
-    if (key === "Clear") {
-      setCode("");
-    } else if (key === "Back") {
-      setCode((c) => c.slice(0, -1));
-    } else {
-      setCode((c) => (c.length < 6 ? c + key : c));
+      setLoadingDesk(false);
     }
   }, []);
 
-  const handleGiveKey = useCallback(async () => {
-    if (!selected || busy) return;
-    if (code.length !== 6) {
-      setErrorText("Enter the 6-digit code shown on the student pass.");
-      return;
-    }
-    setBusy(true);
-    setErrorText(null);
-    try {
-      const res = await fetch("/api/desk/give-key", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ bookingId: selected.id, code }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        const msg = data.error ?? "Could not give key.";
-        setErrorText(msg);
-        setFlash({
-          tone: "err",
-          title:
-            typeof data.remainingAttempts === "number" && data.remainingAttempts > 0
-              ? `Wrong code — ${data.remainingAttempts} ${data.remainingAttempts === 1 ? "try" : "tries"} left`
-              : data.code === "KEY_CODE_LOCKED"
-                ? "Code locked"
-                : "Could not give key",
-          detail: msg,
-        });
-        setCode("");
-        void loadDesk();
-        return;
-      }
-      setCode("");
-      setFlash({
-        tone: "ok",
-        title: t.keyGiven,
-        detail: `${selected.roomName} · ${selected.userName}`,
-      });
-      notify(t.keyGiven);
-      bumpRefresh();
-      void loadDesk();
-    } finally {
-      setBusy(false);
-    }
-  }, [selected, busy, code, loadDesk, notify, bumpRefresh]);
-
-  const handleReturnKey = useCallback(async () => {
-    if (!selected || busy) return;
-    setBusy(true);
-    setErrorText(null);
-    try {
-      const res = await fetch("/api/desk/return-key", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ bookingId: selected.id, condition, note }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setErrorText(data.error ?? "Could not record return.");
-        return;
-      }
-      setReturnMode(false);
-      setNote("");
-      setCondition("fine");
-      setFlash({
-        tone: "ok",
-        title: t.keyReturned,
-        detail: `${selected.roomName} · ${selected.userName}${data.strikeIssued ? " (strike logged)" : ""}`,
-      });
-      notify(data.strikeIssued ? "Key taken back — strike logged" : t.keyReturned);
-      bumpRefresh();
-      void loadDesk();
-    } finally {
-      setBusy(false);
-    }
-  }, [selected, busy, condition, note, loadDesk, notify, bumpRefresh]);
-
-  // Physical keyboard support: 0-9, Backspace, Enter
   useEffect(() => {
-    if (!canOperate || !selected) return;
+    void loadLiveDesk();
+  }, [loadLiveDesk]);
+
+  const t = TRANSLATIONS[lang];
+
+  const matchedHandover =
+    code.length === 6
+      ? readyHandovers.find((h) => h.code === code && !handedIds.includes(h.id)) ?? null
+      : null;
+
+  useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
-      if (returnMode) {
-        if (e.key === "Enter") {
-          e.preventDefault();
-          void handleReturnKey();
-        } else if (e.key === "Escape") {
-          setReturnMode(false);
-        }
-        return;
-      }
-      if (/^[0-9]$/.test(e.key)) {
-        pressKey(e.key);
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (e.key >= "0" && e.key <= "9") {
+        setCode((c) => (c.length < 6 ? c + e.key : c));
       } else if (e.key === "Backspace") {
-        e.preventDefault();
-        pressKey("Back");
-      } else if (e.key === "Enter" && selected.status === "confirmed" && !selected.keyLocked && code.length === 6) {
-        e.preventDefault();
-        void handleGiveKey();
+        setCode((c) => c.slice(0, -1));
+      } else if (e.key === "Escape") {
+        setCode("");
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [canOperate, selected, returnMode, pressKey, handleGiveKey, handleReturnKey, code.length]);
+  }, []);
 
-  if (!canOperate) {
-    return (
-      <div className="space-y-4 max-w-[70ch]">
-        <h1 className="text-[34px] font-bold text-board">Key desk</h1>
-        <div className="bg-sheet border border-line p-6 space-y-3">
-          <p className="text-[17px] font-semibold">Security desk login required</p>
-          <p className="text-[15px] text-board/75">
-            Switch to Security desk to hand over and collect classroom keys.
-          </p>
-          <button
-            type="button"
-            onClick={() => void switchRole("security")}
-            className="min-h-[48px] px-6 radius bg-board text-sheet text-[17px] font-semibold cursor-pointer active:opacity-80"
-          >
-            Switch to Security desk
-          </button>
-        </div>
-      </div>
-    );
-  }
+  const handlePadPress = (k: (typeof KEYPAD_KEYS)[number]) => {
+    if (k === "Clear") {
+      setCode("");
+    } else if (k === "Back") {
+      setCode((c) => c.slice(0, -1));
+    } else {
+      setCode((c) => (c.length < 6 ? c + k : c));
+    }
+  };
+
+  const handleHandOver = async () => {
+    if (!matchedHandover) return;
+    setActionError(null);
+    try {
+      const res = await fetch("/api/desk/give-key", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ bookingId: matchedHandover.id, code }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const message = data?.error ?? `Could not hand over key (HTTP ${res.status}).`;
+        setActionError(message);
+        notify(message, "alert");
+        return;
+      }
+      setHandedIds((prev) => [...prev, matchedHandover.id]);
+      setActiveKeysOut((prev) => [
+        {
+          id: matchedHandover.id,
+          roomLabel: `${matchedHandover.building} · ${matchedHandover.roomName}`,
+          holderName: matchedHandover.studentName,
+          statusText: "justNow",
+          isOverdue: false,
+        },
+        ...prev,
+      ]);
+      setCode("");
+      bumpRefresh();
+      notify(`Handed over key for ${matchedHandover.roomName} to ${matchedHandover.studentName}`);
+    } catch {
+      const message = "Could not reach the server to confirm key handover. Please try again.";
+      setActionError(message);
+      notify(message, "alert");
+    }
+  };
+
+  const handleConfirmReturn = async (item: ActiveKeyOut) => {
+    setActionError(null);
+    try {
+      const res = await fetch("/api/desk/return-key", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          bookingId: item.id,
+          condition: returnChoice === "clean" ? "fine" : "not_cleaned",
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const message = data?.error ?? `Could not record key return (HTTP ${res.status}).`;
+        setActionError(message);
+        notify(message, "alert");
+        return;
+      }
+      setActiveKeysOut((prev) => prev.filter((k) => k.id !== item.id));
+      setReturnedLogs((prev) => [
+        {
+          id: item.id,
+          roomLabel: item.roomLabel,
+          condition: returnChoice,
+          returnedAt: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+        },
+        ...prev,
+      ]);
+      setReturningId(null);
+      setReturnChoice("clean");
+      bumpRefresh();
+      notify(`Returned ${item.roomLabel} (${returnChoice === "clean" ? "Clean" : "Left Messy"})`);
+    } catch {
+      const message = "Could not reach the server to record key return. Please try again.";
+      setActionError(message);
+      notify(message, "alert");
+    }
+  };
+
+  const renderStatusLabel = (statusText: string) => {
+    if (statusText === "due18") return t.dueIn18;
+    if (statusText === "overdue4") return t.overdue4;
+    return t.justNow;
+  };
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-3">
+    <div className="space-y-6 max-w-6xl">
+      {/* Header + Language Toggle */}
+      <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-[34px] font-bold leading-tight text-board">{t.title}</h1>
-          <p className="text-[15px] text-board/75">{t.subtitle}</p>
+          <p className="font-mono text-[11px] font-bold uppercase tracking-widest text-[#E84A27]">
+            {t.kicker}
+          </p>
+          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#0B132B] mt-0.5">
+            {t.title}
+          </h1>
+          <p className="text-[14px] text-[#475569] mt-0.5">{t.subtitle}</p>
         </div>
-        <div className="flex gap-1" role="group" aria-label="Desk language">
-          {([
-            { id: "en", label: "English" },
-            { id: "hi", label: "हिन्दी" },
-            { id: "te", label: "తెలుగు" },
-          ] as const).map((opt) => (
+
+        <div className="inline-flex rounded-lg border border-[#E2E8F0] bg-white p-1 gap-1">
+          {(
+            [
+              { key: "en", label: "English" },
+              { key: "hi", label: "हिन्दी" },
+              { key: "te", label: "తెలుగు" },
+            ] as const
+          ).map((item) => (
             <button
-              key={opt.id}
+              key={item.key}
               type="button"
-              onClick={() => setLang(opt.id)}
-              className={`min-h-[36px] px-3 radius border text-[13px] cursor-pointer ${
-                lang === opt.id
-                  ? "bg-board text-sheet border-board font-semibold"
-                  : "bg-sheet text-board border-line"
+              onClick={() => setLang(item.key)}
+              className={`px-3 py-1.5 rounded-md text-[12px] font-bold cursor-pointer transition-colors ${
+                lang === item.key
+                  ? "bg-[#0B132B] text-white"
+                  : "text-[#475569] hover:text-[#0B132B]"
               }`}
             >
-              {opt.label}
+              {item.label}
             </button>
           ))}
         </div>
       </div>
 
-      {flash && (
+      {(loadError || actionError) && (
         <div
-          role="status"
-          aria-live="assertive"
-          className={`p-5 radius border-2 flex items-center justify-between gap-4 ${
-            flash.tone === "ok"
-              ? "bg-board text-sheet border-board"
-              : "bg-alert text-sheet border-alert"
-          }`}
+          role="alert"
+          className="p-4 rounded-xl border border-[#B42318]/40 bg-[#FEF3F2] flex flex-wrap items-center justify-between gap-3"
         >
-          <div>
-            <p className="text-[22px] font-bold leading-tight">{flash.title}</p>
-            {flash.detail && <p className="text-[15px] text-sheet/90 mt-0.5">{flash.detail}</p>}
+          <p className="text-[13.5px] font-medium text-[#B42318]">{actionError ?? loadError}</p>
+          <button
+            type="button"
+            onClick={() => {
+              setActionError(null);
+              void loadLiveDesk();
+            }}
+            className="px-3 py-1.5 rounded-md border border-[#B42318] bg-white hover:bg-[#FEE4E2] text-[12.5px] font-bold text-[#B42318] cursor-pointer"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
+      {loadingDesk && !loadError && (
+        <p className="text-[13.5px] text-[#475569]">Loading live key desk queue…</p>
+      )}
+
+      {/* 2-Column Kiosk Layout */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* Left Column — 6-Digit Code Handover Terminal */}
+        <section className="lg:col-span-6 bg-white border border-[#E2E8F0] rounded-xl p-5 sm:p-6 space-y-5">
+          <div className="flex items-center justify-between">
+            <h2 className="text-[16px] font-bold text-[#0B132B]">{t.leftTitle}</h2>
+            <span className="font-mono text-[11px] text-[#475569]">0–9 KEYPAD</span>
           </div>
-          <button
-            type="button"
-            onClick={() => setFlash(null)}
-            className="min-h-[44px] px-3 radius border border-sheet/60 text-sheet text-[13px] font-semibold cursor-pointer shrink-0"
-          >
-            OK
-          </button>
-        </div>
-      )}
 
-      {loadError && (
-        <div className="border border-alert text-alert bg-sheet radius p-4 text-[15px] flex flex-wrap items-center justify-between gap-3">
-          <span>{loadError}</span>
-          <button
-            type="button"
-            onClick={() => void loadDesk()}
-            className="min-h-[44px] px-4 radius border border-alert bg-sheet text-alert font-semibold cursor-pointer"
-          >
-            Try again
-          </button>
-        </div>
-      )}
+          {/* 6-Digit PIN Boxes (_ _ _ · _ _ _) */}
+          <div className="flex items-center justify-center gap-2 sm:gap-3 py-2">
+            {[0, 1, 2].map((idx) => (
+              <div
+                key={idx}
+                className={`w-11 h-14 sm:w-12 sm:h-16 rounded-lg border-2 flex items-center justify-center font-mono text-2xl font-black ${
+                  code[idx]
+                    ? "border-[#0B132B] bg-[#FAFAFA] text-[#0B132B]"
+                    : "border-[#CBD5E1] bg-white text-[#94A3B8]"
+                }`}
+              >
+                {code[idx] ?? "_"}
+              </div>
+            ))}
+            <span className="text-2xl font-black text-[#475569] px-0.5">&middot;</span>
+            {[3, 4, 5].map((idx) => (
+              <div
+                key={idx}
+                className={`w-11 h-14 sm:w-12 sm:h-16 rounded-lg border-2 flex items-center justify-center font-mono text-2xl font-black ${
+                  code[idx]
+                    ? "border-[#0B132B] bg-[#FAFAFA] text-[#0B132B]"
+                    : "border-[#CBD5E1] bg-white text-[#94A3B8]"
+                }`}
+              >
+                {code[idx] ?? "_"}
+              </div>
+            ))}
+          </div>
 
-      {/* Laptop split: handovers left, keypad right */}
-      <div className="grid grid-cols-1 md:grid-cols-[1fr_400px] gap-6 items-start">
-        <div className="divide-y divide-line border-t border-b border-line bg-sheet">
-          {loading ? (
-            <div className="p-4 space-y-3" aria-hidden="true">
-              {[0, 1, 2].map((i) => (
-                <div key={i} className="space-y-2 py-2">
-                  <div className="skeleton h-6 w-48" />
-                  <div className="skeleton h-4 w-64" />
-                </div>
-              ))}
+          {/* Tactile 0-9 Numeric Keypad */}
+          <div className="grid grid-cols-3 gap-2.5">
+            {KEYPAD_KEYS.map((k) => (
+              <button
+                key={k}
+                type="button"
+                onClick={() => handlePadPress(k)}
+                className={`min-h-[52px] rounded-lg border text-[17px] font-bold cursor-pointer transition-colors ${
+                  k === "Clear" || k === "Back"
+                    ? "border-[#E2E8F0] bg-[#FAFAFA] hover:bg-[#F1F5F9] text-[#475569] text-[13px]"
+                    : "border-[#CBD5E1] bg-white hover:border-[#0B132B] hover:bg-[#FAFAFA] text-[#0B132B] font-mono"
+                }`}
+              >
+                {k === "Clear" ? t.clear : k === "Back" ? t.back : k}
+              </button>
+            ))}
+          </div>
+
+          {/* Subtle Demo Codes */}
+          <div className="pt-2 border-t border-[#E2E8F0] flex flex-wrap items-center gap-2 text-[11.5px] text-[#475569]">
+            <span className="font-semibold">Demo Codes:</span>
+            {readyHandovers.filter((h) => !handedIds.includes(h.id)).map((h) => (
+              <button
+                key={h.id}
+                type="button"
+                onClick={() => setCode(h.code)}
+                className="px-2 py-1 rounded bg-[#FAFAFA] border border-[#E2E8F0] hover:border-[#0B132B] font-mono text-[11px] text-[#0B132B] cursor-pointer"
+              >
+                {h.code} — {h.roomName}
+              </button>
+            ))}
+          </div>
+
+          {/* Verification Card */}
+          {code.length === 6 && !matchedHandover && (
+            <div className="p-4 rounded-lg border border-[#E84A27]/30 bg-[#FFF1EE] text-[#E84A27] text-[13px] font-bold">
+              {t.invalidCode}
             </div>
-          ) : bookings.length === 0 ? (
-            <p className="p-6 text-[17px] text-board/75">
-              No handovers right now. Switch to Admin and reset demo data for a live one.
-            </p>
-          ) : (
-            bookings.map((b) => {
-              const active = b.id === selectedId;
-              return (
-                <button
-                  key={b.id}
-                  type="button"
-                  onClick={() => {
-                    setSelectedId(b.id);
-                    setCode("");
-                    setReturnMode(false);
-                    setErrorText(null);
-                  }}
-                  className={`w-full min-h-[60px] px-4 py-3 text-left flex items-center justify-between gap-3 cursor-pointer active:bg-line/40 ${
-                    active ? "bg-paper border-l-4 border-l-board" : "hover:bg-paper/60"
-                  }`}
-                >
-                  <div className="min-w-0">
-                    <p className="text-[22px] font-bold text-board leading-tight">
-                      {b.roomName}{" "}
-                      <span className="text-[15px] font-normal text-board/75 tabular">
-                        {formatIstRange12(b.startsAt, b.endsAt)}
-                      </span>
-                    </p>
-                    <p className="text-[15px] text-board/75 truncate">
-                      {b.userName} · {b.purpose}
-                    </p>
-                  </div>
-                  <span
-                    className={`shrink-0 px-2 py-1 border text-[13px] font-semibold ${
-                      b.isOverdue || b.keyLocked
-                        ? "border-alert text-alert"
-                        : b.status === "key_out"
-                          ? "bg-board text-sheet border-board"
-                          : b.status === "returned"
-                            ? "border-line text-board/60"
-                            : "border-brass text-brass pattern-pending"
-                    }`}
-                  >
-                    {b.isOverdue
-                      ? "Overdue"
-                      : b.keyLocked
-                        ? "Locked"
-                        : b.status === "key_out"
-                          ? "Key out"
-                          : b.status === "returned"
-                            ? "Returned"
-                            : "Ready"}
-                  </span>
-                </button>
-              );
-            })
           )}
-        </div>
 
-        {/* Right station */}
-        {selected && (
-          <section className="bg-sheet border-2 border-board p-6 space-y-4">
-            <div className="space-y-1">
-              <p className="text-[13px] text-brass font-medium">{t.handoverConfirm}</p>
-              <p className="text-[34px] font-bold leading-none text-board">{selected.roomName}</p>
-              <p className="text-[17px] font-semibold text-board">
-                {selected.userName}
-                {selected.rollNo ? ` (${selected.rollNo})` : ""}
+          {matchedHandover && (
+            <div className="rounded-xl border-2 border-[#059669] bg-[#ECFDF5] p-4 space-y-3">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <p className="font-mono text-[10.5px] font-bold uppercase text-[#059669]">
+                    {matchedHandover.building}
+                  </p>
+                  <h3 className="text-xl font-bold text-[#0B132B]">{matchedHandover.roomName}</h3>
+                  <p className="text-[13px] font-semibold text-[#0B132B]">
+                    {matchedHandover.studentName} ·{" "}
+                    <span className="font-mono">{matchedHandover.rollNo}</span>
+                  </p>
+                  <p className="text-[12.5px] text-[#475569]">{matchedHandover.timeSlot}</p>
+                </div>
+              </div>
+
+              <p className="text-[12px] font-bold text-[#0B132B] bg-white/80 px-3 py-1.5 rounded border border-[#059669]/25">
+                {t.checkId}
               </p>
-              {selected.keyValidFrom && selected.keyValidUntil && selected.status === "confirmed" && (
-                <p className="text-[15px] text-board/75 tabular">
-                  Pickup: {formatIstTime12(selected.keyValidFrom)}–
-                  {formatIstTime12(selected.keyValidUntil)}
-                </p>
-              )}
-              {selected.overdueWarning && (
-                <p className="text-[15px] font-semibold text-alert pt-1">
-                  {selected.overdueWarning}
-                </p>
-              )}
-              {selected.keyLocked && (
-                <p className="text-[15px] font-semibold text-alert pt-1">
-                  Code locked after 5 wrong tries. Ask Admin to reissue.
-                </p>
-              )}
+
+              <button
+                type="button"
+                onClick={() => void handleHandOver()}
+                className="w-full min-h-[48px] px-4 py-3 rounded-lg bg-[#059669] hover:bg-[#047857] text-white text-[15px] font-bold cursor-pointer transition-colors"
+              >
+                {t.handOverBtn}
+              </button>
+            </div>
+          )}
+        </section>
+
+        {/* Right Column — Active Keys Out & Return Check */}
+        <section className="lg:col-span-6 space-y-4">
+          <div className="bg-white border border-[#E2E8F0] rounded-xl p-5 sm:p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="text-[16px] font-bold text-[#0B132B]">{t.rightTitle}</h2>
+              <span className="font-mono text-[11px] font-bold px-2 py-0.5 rounded bg-[#F1F5F9] text-[#0B132B]">
+                {activeKeysOut.length} OUT
+              </span>
             </div>
 
-            {!returnMode ? (
-              <>
-                <div className="border-2 border-brass bg-paper py-4 text-center">
-                  <p className="text-[13px] text-brass">{t.codeLabel}</p>
-                  <p className="text-[34px] font-bold tracking-[0.25em] tabular text-brass min-h-[44px]">
-                    {code.padEnd(6, "·")}
-                  </p>
-                  {selected.keyFailedAttempts > 0 && selected.status === "confirmed" && !selected.keyLocked && (
-                    <p className="text-[13px] font-semibold text-alert">
-                      {Math.max(0, 5 - selected.keyFailedAttempts)}{" "}
-                      {5 - selected.keyFailedAttempts === 1 ? "try" : "tries"} left ({selected.keyFailedAttempts}/5 used)
-                    </p>
-                  )}
-                </div>
-
-                <div className="grid grid-cols-3 gap-2">
-                  {DIGITS.map((k) => (
-                    <button
-                      key={k}
-                      type="button"
-                      onClick={() => pressKey(k)}
-                      className="min-h-[56px] radius border border-line bg-paper text-[22px] font-semibold text-board tabular active:bg-line cursor-pointer"
-                    >
-                      {k}
-                    </button>
-                  ))}
-                </div>
-              </>
+            {activeKeysOut.length === 0 ? (
+              <p className="text-[13.5px] text-[#475569] py-4 text-center">
+                All keys have been returned to the desk.
+              </p>
             ) : (
-              <div className="border border-line bg-paper p-4 space-y-3">
-                <p className="text-[17px] font-bold">{t.condition}</p>
-                <div className="grid grid-cols-3 gap-2">
-                  {(
-                    [
-                      { id: "fine", label: t.fine },
-                      { id: "not_cleaned", label: t.notCleaned },
-                      { id: "damaged", label: t.damaged },
-                    ] as const
-                  ).map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => setCondition(opt.id)}
-                      className={`min-h-[48px] px-2 radius border text-[15px] font-semibold cursor-pointer active:opacity-80 ${
-                        condition === opt.id
-                          ? "bg-board text-sheet border-board"
-                          : "bg-sheet text-board border-line"
-                      }`}
+              <div className="space-y-3">
+                {activeKeysOut.map((item) => {
+                  const isReturning = returningId === item.id;
+                  return (
+                    <div
+                      key={item.id}
+                      className="rounded-xl border border-[#E2E8F0] bg-[#FAFAFA] p-4 space-y-3"
                     >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-                <input
-                  type="text"
-                  value={note}
-                  onChange={(e) => setNote(e.target.value)}
-                  placeholder="Optional note"
-                  className="w-full min-h-[44px] px-3 radius border border-line bg-sheet text-[17px]"
-                />
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <h3 className="text-[16px] font-bold text-[#0B132B]">{item.roomLabel}</h3>
+                          <p className="text-[13px] text-[#475569]">{item.holderName}</p>
+                        </div>
+
+                        <span
+                          className={`px-2.5 py-1 rounded-full font-mono text-[11px] font-bold ${
+                            item.isOverdue
+                              ? "bg-[#FFF1EE] text-[#E84A27] border border-[#E84A27]/30"
+                              : "bg-[#ECFDF5] text-[#059669] border border-[#059669]/25"
+                          }`}
+                        >
+                          {renderStatusLabel(item.statusText)}
+                        </span>
+                      </div>
+
+                      {!isReturning ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setReturningId(item.id);
+                            setReturnChoice("clean");
+                          }}
+                          className="w-full min-h-[42px] px-4 rounded-lg border-2 border-[#0B132B] bg-white hover:bg-[#0B132B] hover:text-white text-[#0B132B] text-[13.5px] font-bold cursor-pointer transition-colors"
+                        >
+                          {t.returnKey}
+                        </button>
+                      ) : (
+                        <div className="space-y-2.5 pt-2 border-t border-[#E2E8F0]">
+                          <div className="grid grid-cols-2 gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setReturnChoice("clean")}
+                              className={`min-h-[46px] px-3 py-2 rounded-lg text-[13px] font-bold border-2 cursor-pointer transition-colors ${
+                                returnChoice === "clean"
+                                  ? "bg-[#059669] text-white border-[#059669]"
+                                  : "bg-white text-[#059669] border-[#059669]/40"
+                              }`}
+                            >
+                              {t.roomClean}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setReturnChoice("messy")}
+                              className={`min-h-[46px] px-3 py-2 rounded-lg text-[13px] font-bold border-2 cursor-pointer transition-colors ${
+                                returnChoice === "messy"
+                                  ? "bg-[#E84A27] text-white border-[#E84A27]"
+                                  : "bg-white text-[#E84A27] border-[#E84A27]/40"
+                              }`}
+                            >
+                              {t.leftMessy}
+                            </button>
+                          </div>
+
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => void handleConfirmReturn(item)}
+                              className="flex-1 min-h-[42px] px-4 rounded-lg bg-[#0B132B] text-white text-[13.5px] font-bold cursor-pointer"
+                            >
+                              {t.confirmReturn}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setReturningId(null)}
+                              className="min-h-[42px] px-4 rounded-lg border border-[#E2E8F0] bg-white text-[#475569] text-[13px] font-bold cursor-pointer"
+                            >
+                              {t.cancel}
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             )}
+          </div>
 
-            {errorText && (
-              <p className="border border-alert text-alert p-3 radius text-[15px] font-medium">
-                {errorText}
-              </p>
-            )}
-
-            <div className="space-y-2">
-              {!returnMode ? (
-                <>
-                  <button
-                    type="button"
-                    disabled={busy || selected.status !== "confirmed" || selected.keyLocked}
-                    onClick={() => void handleGiveKey()}
-                    className="w-full min-h-[56px] radius bg-board text-sheet text-[22px] font-bold disabled:opacity-40 cursor-pointer active:opacity-80"
-                  >
-                    {busy ? "Checking..." : t.giveKey}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={busy || selected.status !== "key_out"}
-                    onClick={() => {
-                      setReturnMode(true);
-                      setErrorText(null);
-                    }}
-                    className="w-full min-h-[56px] radius border-2 border-board bg-sheet text-board text-[22px] font-bold disabled:opacity-40 cursor-pointer active:bg-paper"
-                  >
-                    {t.takeBack}
-                  </button>
-                </>
-              ) : (
-                <>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => void handleReturnKey()}
-                    className="w-full min-h-[56px] radius bg-board text-sheet text-[22px] font-bold cursor-pointer active:opacity-80"
-                  >
-                    {busy ? "Saving..." : "Take key back"}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setReturnMode(false)}
-                    className="w-full min-h-[48px] radius border border-line bg-sheet text-board text-[17px] cursor-pointer active:bg-paper"
-                  >
-                    Back to keypad
-                  </button>
-                </>
-              )}
+          {/* Recently Returned Log */}
+          {returnedLogs.length > 0 && (
+            <div className="bg-white border border-[#E2E8F0] rounded-xl p-5 space-y-2.5">
+              <h3 className="font-mono text-[11px] font-bold uppercase tracking-wider text-[#475569]">
+                {t.returnedTitle}
+              </h3>
+              <ul className="divide-y divide-[#E2E8F0]">
+                {returnedLogs.map((log) => (
+                  <li key={log.id} className="py-2 flex items-center justify-between text-[13px]">
+                    <span className="font-semibold text-[#0B132B]">{log.roomLabel}</span>
+                    <span className="font-mono text-[11.5px] text-[#475569]">
+                      {log.condition === "clean" ? t.roomClean : t.leftMessy} · {log.returnedAt}
+                    </span>
+                  </li>
+                ))}
+              </ul>
             </div>
-          </section>
-        )}
+          )}
+        </section>
       </div>
     </div>
-  );
-}
-
-export default function SecurityDeskPage() {
-  return (
-    <Suspense fallback={<div className="skeleton h-64 w-full" />}>
-      <SecurityDeskInner />
-    </Suspense>
   );
 }

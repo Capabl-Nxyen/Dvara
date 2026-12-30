@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
+import { notFound } from "next/navigation";
 import { DoorSignView } from "@/components/DoorSignView";
+import { getDoorSign } from "@/lib/booking-service";
 
 export const dynamic = "force-dynamic";
 
@@ -22,5 +24,9 @@ export default async function DoorSignPage({
   params: Promise<{ slug: string }>;
 }) {
   const { slug } = await params;
+  const data = await getDoorSign(slug);
+  if (!data) {
+    notFound();
+  }
   return <DoorSignView roomSlug={slug} />;
 }

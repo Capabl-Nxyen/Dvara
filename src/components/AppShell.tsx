@@ -7,11 +7,13 @@ import type { DemoPersonaKey, NavCounts, SessionUser, UserRole } from "@/lib/typ
 
 interface SessionContextValue {
   user: SessionUser | null;
+  loggedOut: boolean;
   availableRoles: SessionUser[];
   demoMode: boolean;
   navCounts: NavCounts;
-  switchPersona: (key: DemoPersonaKey) => Promise<void>;
-  switchRole: (role: UserRole) => Promise<void>;
+  switchPersona: (key: DemoPersonaKey) => Promise<{ ok: boolean; error?: string }>;
+  switchRole: (role: UserRole) => Promise<{ ok: boolean; error?: string }>;
+  logout: () => void;
   notify: (message: string, tone?: "board" | "alert") => void;
   refreshKey: number;
   bumpRefresh: () => void;
@@ -48,11 +50,13 @@ function defaultHomeForRole(role: UserRole): string {
     case "admin":
       return "/admin";
     default:
-      return "/";
+      return "/rooms";
   }
 }
 
 const GUIDE_STORAGE_KEY = "slotlock_guide_booking_id";
+const LOGGED_OUT_STORAGE_KEY = "dvara_logged_out";
+const DEMO_PERSONA_STORAGE_KEY = "dvara_demo_persona";
 
 /** Plays a short, pleasant two-tone chime via Web Audio API (zero external audio files). */
 function playNotificationBeep() {
@@ -90,6 +94,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const isStandalone = pathname.startsWith("/room/") || pathname.startsWith("/approve/");
 
   const [user, setUser] = useState<SessionUser | null>(null);
+  const [loggedOut, setLoggedOut] = useState<boolean>(false);
   const [availableRoles, setAvailableRoles] = useState<SessionUser[]>([]);
   const [demoMode, setDemoMode] = useState(false);
   const [navCounts, setNavCounts] = useState<NavCounts>({
@@ -99,12 +104,23 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     notices: 0,
   });
   const [menuOpen, setMenuOpen] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [scrolledPastHero, setScrolledPastHero] = useState(false);
   const [otherTabUser, setOtherTabUser] = useState<string | null>(null);
   const [toast, setToast] = useState<{ message: string; tone: "board" | "alert" } | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
+  const [scrolled, setScrolled] = useState(false);
+
+  useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > 40);
+    onScroll();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, []);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const tabUserIdRef = useRef<string | null>(null);
   const prevCountsRef = useRef<NavCounts | null>(null);
+  const authOfflineRef = useRef(false);
 
   const notify = useCallback((message: string, tone: "board" | "alert" = "board") => {
     setToast({ message, tone });
@@ -115,13 +131,40 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const loadMe = useCallback(async (isPoll = false) => {
     try {
-      const res = await fetch("/api/auth/me", { cache: "no-store" });
-      if (!res.ok) return;
+      let isLoggedOut = false;
+      try {
+        isLoggedOut = sessionStorage.getItem(LOGGED_OUT_STORAGE_KEY) === "1";
+      } catch {
+        // ignore
+      }
+      setLoggedOut(isLoggedOut);
+
+      if (isPoll && authOfflineRef.current) return;
+
+      // Instant client-side persona hydration if already chosen in this session
+      try {
+        const cached = sessionStorage.getItem(DEMO_PERSONA_STORAGE_KEY);
+        if (cached && !isLoggedOut) {
+          setUser(JSON.parse(cached) as SessionUser);
+        }
+      } catch {
+        // ignore
+      }
+
+      const controller = new AbortController();
+      const timeout = window.setTimeout(() => controller.abort(), 1200);
+      const res = await fetch("/api/auth/me", { cache: "no-store", signal: controller.signal });
+      window.clearTimeout(timeout);
+      if (!res.ok) {
+        authOfflineRef.current = true;
+        return;
+      }
+      authOfflineRef.current = false;
       const data = await res.json();
       const incomingUser: SessionUser | undefined = data.user;
       const incomingCounts: NavCounts | undefined = data.navCounts;
 
-      if (incomingUser) {
+      if (incomingUser && !isLoggedOut) {
         if (isPoll && tabUserIdRef.current && incomingUser.id !== tabUserIdRef.current) {
           // Another browser tab changed the shared cookie — do NOT hijack this tab!
           setOtherTabUser(incomingUser.fullName);
@@ -130,6 +173,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         setOtherTabUser(null);
         tabUserIdRef.current = incomingUser.id;
         setUser(incomingUser);
+      } else if (isLoggedOut) {
+        setUser(null);
       }
       setDemoMode(Boolean(data.demoMode));
       setAvailableRoles(data.availableRoles ?? []);
@@ -171,6 +216,21 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     return () => window.clearInterval(id);
   }, [loadMe, isStandalone]);
 
+  // Track scroll position on Home Page so navbar transitions from transparent over hero to frosted #FAF8F4/90
+  useEffect(() => {
+    if (pathname !== "/") {
+      setScrolledPastHero(false);
+      return;
+    }
+    const onScroll = () => {
+      const threshold = Math.max(window.innerHeight * 0.72, 240);
+      setScrolledPastHero(window.scrollY > threshold);
+    };
+    onScroll();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, [pathname]);
+
   // Close account dropdown on Escape or outside click
   useEffect(() => {
     if (!menuOpen) return;
@@ -201,27 +261,64 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }, []);
 
   const switchPersona = useCallback(
-    async (personaKey: DemoPersonaKey) => {
-      const res = await fetch("/api/auth/demo-login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ personaKey }),
-      });
-      if (!res.ok) {
-        notify("Could not switch account.", "alert");
-        return;
+    async (personaKey: DemoPersonaKey): Promise<{ ok: boolean; error?: string }> => {
+      let timeout: number | undefined;
+      try {
+        const controller = new AbortController();
+        timeout = window.setTimeout(() => controller.abort(), 5000);
+        const res = await fetch("/api/auth/demo-login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ personaKey }),
+          signal: controller.signal,
+        });
+        window.clearTimeout(timeout);
+        timeout = undefined;
+
+        if (!res.ok) {
+          let message = `Sign in failed (HTTP ${res.status}).`;
+          try {
+            const errBody = await res.json();
+            if (errBody?.error) message = errBody.error;
+          } catch {
+            // keep default message
+          }
+          notify(message, "alert");
+          return { ok: false, error: message };
+        }
+
+        const data = await res.json();
+        if (!data?.user) {
+          const message = "Sign in failed: server returned no user session.";
+          notify(message, "alert");
+          return { ok: false, error: message };
+        }
+
+        const signedUser: SessionUser = data.user;
+        try {
+          sessionStorage.removeItem(LOGGED_OUT_STORAGE_KEY);
+          sessionStorage.setItem(DEMO_PERSONA_STORAGE_KEY, JSON.stringify(signedUser));
+        } catch {
+          // ignore
+        }
+        setLoggedOut(false);
+        tabUserIdRef.current = signedUser.id;
+        prevCountsRef.current = null;
+        setOtherTabUser(null);
+        setUser(signedUser);
+        setMenuOpen(false);
+        notify(`Signed in as ${signedUser.fullName}`);
+        router.push(defaultHomeForRole(signedUser.role));
+        return { ok: true };
+      } catch (err) {
+        if (timeout !== undefined) window.clearTimeout(timeout);
+        const isAbort = err instanceof DOMException && err.name === "AbortError";
+        const message = isAbort
+          ? "Sign in timed out. Please check your connection and try again."
+          : "Could not reach the server to sign in. Please try again.";
+        notify(message, "alert");
+        return { ok: false, error: message };
       }
-      const data = await res.json();
-      tabUserIdRef.current = data.user.id;
-      prevCountsRef.current = null;
-      setOtherTabUser(null);
-      setUser(data.user);
-      setMenuOpen(false);
-      setRefreshKey((k) => k + 1);
-      notify(`Signed in as ${data.user.fullName}`);
-      const target = defaultHomeForRole(data.user.role);
-      router.push(target);
-      router.refresh();
     },
     [notify, router]
   );
@@ -231,17 +328,36 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     [switchPersona]
   );
 
+  const logout = useCallback(() => {
+    try {
+      sessionStorage.setItem(LOGGED_OUT_STORAGE_KEY, "1");
+      sessionStorage.removeItem(DEMO_PERSONA_STORAGE_KEY);
+    } catch {
+      // ignore
+    }
+    tabUserIdRef.current = null;
+    prevCountsRef.current = null;
+    setLoggedOut(true);
+    setUser(null);
+    setMenuOpen(false);
+    setSidebarOpen(false);
+    notify("Signed out");
+    router.push("/");
+  }, [notify, router]);
+
   // Public door signs and signed faculty approval pages render without app chrome
   if (isStandalone) {
     return (
       <SessionContext.Provider
         value={{
           user,
+          loggedOut,
           availableRoles,
           demoMode,
           navCounts,
           switchPersona,
           switchRole,
+          logout,
           notify,
           refreshKey,
           bumpRefresh,
@@ -254,35 +370,46 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }
 
   const activeRole: UserRole = user?.role ?? "student";
+  const isHomePage = pathname === "/";
+  const isPublicRoute = pathname === "/" || pathname === "/login";
 
-  // Role-specific navigation: only show what belongs to the signed-in role
-  const navItems: Array<{ href: string; label: string; count: number }> =
-    activeRole === "student"
+  const portalBadge =
+    activeRole === "faculty"
+      ? "FACULTY PORTAL"
+      : activeRole === "security"
+        ? "SECURITY DESK"
+        : activeRole === "admin"
+          ? "ADMIN PORTAL"
+          : "STUDENT PORTAL";
+
+  const portalNavItems: Array<{ href: string; label: string; count?: number }> =
+    activeRole === "faculty"
       ? [
-          { href: "/", label: "Rooms", count: 0 },
-          { href: "/bookings", label: "My bookings", count: navCounts.bookings },
-          { href: "/notices", label: "Notices", count: navCounts.notices },
+          { href: "/requests", label: "Pending Requests", count: navCounts.requests },
+          { href: "/rooms", label: "Room Schedule" },
+          { href: "/campus", label: "Campus Map" },
         ]
-      : activeRole === "faculty"
+      : activeRole === "security"
         ? [
-            { href: "/requests", label: "Requests", count: navCounts.requests },
-            { href: "/", label: "Rooms", count: 0 },
-            { href: "/notices", label: "Notices", count: navCounts.notices },
+            { href: "/desk", label: "Key Desk Terminal", count: navCounts.desk },
           ]
-        : activeRole === "security"
+        : activeRole === "admin"
           ? [
-              { href: "/desk", label: "Key desk", count: navCounts.desk },
-              { href: "/notices", label: "Notices", count: navCounts.notices },
+              { href: "/admin", label: "Admin Console" },
+              { href: "/rooms", label: "Room Register" },
+              { href: "/requests", label: "Requests", count: navCounts.requests },
+              { href: "/desk", label: "Key Desk", count: navCounts.desk },
+              { href: "/campus", label: "Campus Map" },
             ]
           : [
-              { href: "/admin", label: "Admin", count: 0 },
-              { href: "/", label: "Rooms", count: 0 },
-              { href: "/requests", label: "Requests", count: navCounts.requests },
-              { href: "/desk", label: "Key desk", count: navCounts.desk },
-              { href: "/notices", label: "Notices", count: navCounts.notices },
+              { href: "/rooms", label: "Room Register" },
+              { href: "/bookings", label: "My Bookings", count: navCounts.bookings },
+              { href: "/campus", label: "Campus Map" },
             ];
 
-  const initials = (user?.fullName ?? "A")
+  const displayName = user?.fullName ?? "Aarav Kulkarni";
+  const displayRoll = user?.rollNo ?? (activeRole === "student" ? "CS23BTECH1101" : "IITH-KANDI");
+  const displayInitials = displayName
     .split(" ")
     .map((p) => p[0])
     .filter(Boolean)
@@ -294,204 +421,253 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     <SessionContext.Provider
       value={{
         user,
+        loggedOut,
         availableRoles,
         demoMode,
         navCounts,
         switchPersona,
         switchRole,
+        logout,
         notify,
         refreshKey,
         bumpRefresh,
         registerGuideBooking,
       }}
     >
-      {/* Clean production-style single header */}
-      <header className="sticky top-0 z-30 border-b border-line bg-sheet">
-        <div className="max-w-[1120px] mx-auto px-4 h-[60px] flex items-center justify-between gap-4">
-          <div className="flex items-center gap-6 min-w-0">
-            <Link
-              href={defaultHomeForRole(activeRole)}
-              className="flex items-center gap-2 shrink-0 font-bold text-[19px] tracking-tight text-board"
-            >
-              <span
-                aria-hidden="true"
-                className="w-7 h-7 rounded bg-board text-sheet inline-flex items-center justify-center text-[13px] font-bold"
-              >
-                D
-              </span>
-              <span>Dvara</span>
-            </Link>
-
-            <nav aria-label="Primary" className="hidden sm:flex items-center gap-1">
-              {navItems.map((item) => {
-                const active =
-                  item.href === "/" ? pathname === "/" : pathname.startsWith(item.href);
-                return (
-                  <Link
-                    key={item.href}
-                    href={item.href}
-                    className={`min-h-[40px] px-3 rounded inline-flex items-center gap-1.5 text-[15px] transition-colors ${
-                      active
-                        ? "bg-paper text-board font-semibold"
-                        : "text-board/70 hover:text-board hover:bg-paper/60"
-                    }`}
-                  >
-                    <span>{item.label}</span>
-                    {item.count > 0 && (
-                      <span
-                        className={`tabular text-[12px] font-semibold px-1.5 py-0.5 rounded-full leading-none ${
-                          item.href === "/requests" || item.href === "/notices"
-                            ? "bg-brass text-sheet"
-                            : "bg-line text-board"
-                        }`}
-                      >
-                        {item.count}
-                      </span>
-                    )}
-                  </Link>
-                );
-              })}
-            </nav>
-          </div>
-
-          {/* Account menu */}
-          <div className="relative shrink-0" ref={menuRef}>
-            <button
-              type="button"
-              onClick={() => setMenuOpen((o) => !o)}
-              aria-expanded={menuOpen}
-              aria-haspopup="menu"
-              className="min-h-[40px] pl-1.5 pr-3 rounded-full border border-line bg-paper hover:border-board inline-flex items-center gap-2 text-left cursor-pointer"
-            >
-              <span className="w-7 h-7 rounded-full bg-board text-sheet inline-flex items-center justify-center text-[12px] font-semibold shrink-0">
-                {initials}
-              </span>
-              <span className="hidden md:flex flex-col leading-tight">
-                <span className="text-[13px] font-semibold text-board">
-                  {user?.fullName ?? "Aarav Kulkarni"}
-                </span>
-                <span className="text-[11px] text-board/70">{roleLabel(activeRole)}</span>
-              </span>
-              <span className="md:hidden text-[13px] font-semibold text-board">
-                {roleLabel(activeRole)}
-              </span>
-            </button>
-
-            {menuOpen && (
-              <div
-                role="menu"
-                className="absolute right-0 mt-2 w-64 rounded border border-line bg-sheet shadow-lg py-1.5 z-50"
-              >
-                <div className="px-3.5 py-2 border-b border-line">
-                  <p className="text-[14px] font-semibold text-board truncate">
-                    {user?.fullName ?? "Aarav Kulkarni"}
-                  </p>
-                  <p className="text-[12px] text-board/70 truncate">
-                    {user?.email ?? "student@example.org"}
-                  </p>
-                </div>
-
-                {availableRoles.length > 0 && (
-                  <div className="py-1">
-                    <p className="px-3.5 py-1 text-[11px] font-semibold text-board/60">
-                      Switch account
-                    </p>
-                    {availableRoles.map((r) => {
-                      const key = r.personaKey ?? (r.role as DemoPersonaKey);
-                      const isCurrent = user?.id === r.id;
-                      return (
-                        <button
-                          key={r.id}
-                          type="button"
-                          role="menuitem"
-                          onClick={() => void switchPersona(key)}
-                          className={`w-full px-3.5 py-2 text-left flex items-center justify-between gap-2 text-[14px] cursor-pointer ${
-                            isCurrent
-                              ? "bg-paper font-semibold text-board"
-                              : "text-board/85 hover:bg-paper/70"
-                          }`}
-                        >
-                          <span className="truncate">{r.fullName}</span>
-                          <span className="text-[12px] text-board/65 shrink-0">
-                            {roleLabel(r.role)}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
+      {isPublicRoute ? (
+        <>
+          {/* On home page (/), float the navbar cleanly over the full-bleed hero video */}
+          <header
+            className={
+              isHomePage
+                ? `fixed top-0 left-0 right-0 z-40 transition-colors duration-300 ${
+                    scrolled
+                      ? "bg-white/95 backdrop-blur-md border-b border-[#E2E8F0] shadow-xs"
+                      : "bg-gradient-to-b from-[#0B132B]/70 via-[#0B132B]/30 to-transparent"
+                  }`
+                : "sticky top-0 z-40"
+            }
+          >
+            {/* Tier 1 — Official Campus Status Ticker (hidden over home video hero) */}
+            {!isHomePage && (
+              <div className="h-8 bg-[#0B132B] text-[#FAFAFA] px-4 flex items-center justify-center overflow-hidden border-b border-[#060A17]">
+                <p className="font-mono text-[10.5px] sm:text-[11px] tracking-wider uppercase whitespace-nowrap truncate">
+                  INDIAN INSTITUTE OF TECHNOLOGY HYDERABAD / ESTATE &amp; SECURITY OFFICE / ROOM &amp; KEY CUSTODY PORTAL
+                  <span className="mx-3 text-white/30">|</span>
+                  <span className="inline-flex items-center gap-1.5 text-[#CCFBF1]">
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#0F766E] inline-block" />
+                    LIVE SYNC: ACTIVE
+                  </span>
+                </p>
               </div>
             )}
-          </div>
-        </div>
 
-        {/* Mobile role-specific nav strip */}
-        <nav
-          aria-label="Mobile navigation"
-          className="sm:hidden border-t border-line px-2 flex items-center gap-1 overflow-x-auto"
-        >
-          {navItems.map((item) => {
-            const active =
-              item.href === "/" ? pathname === "/" : pathname.startsWith(item.href);
-            return (
-              <Link
-                key={item.href}
-                href={item.href}
-                className={`min-h-[44px] px-3 inline-flex items-center gap-1.5 shrink-0 text-[14px] border-b-2 ${
-                  active
-                    ? "border-board text-board font-semibold"
-                    : "border-transparent text-board/70"
-                }`}
-              >
-                <span>{item.label}</span>
-                {item.count > 0 && (
+            {/* Main Navigation Bar */}
+            <div
+              className={`h-16 transition-colors duration-300 ${
+                isHomePage && !scrolled
+                  ? "bg-transparent"
+                  : isHomePage
+                    ? "bg-transparent"
+                    : "bg-white border-b border-[#E2E8F0]"
+              }`}
+            >
+              <div className="max-w-[1280px] mx-auto px-4 sm:px-6 h-full flex items-center justify-between gap-4">
+                <Link
+                  href="/"
+                  className={`flex items-center gap-2.5 shrink-0 transition-colors ${
+                    isHomePage && !scrolled ? "text-white" : "text-[#0B132B]"
+                  }`}
+                >
+                  <img
+                    src={isHomePage && !scrolled ? "/dvara-logo-light.png" : "/dvara-logo.png"}
+                    alt="Dvara"
+                    className="h-8 w-auto object-contain transition-all"
+                  />
                   <span
-                    className={`tabular text-[11px] font-semibold px-1.5 py-0.5 rounded-full leading-none ${
-                      item.href === "/requests" || item.href === "/notices"
-                        ? "bg-brass text-sheet"
-                        : "bg-line text-board"
+                    className={`hidden sm:inline-block pl-2.5 text-[9.5px] font-bold tracking-widest uppercase border-l ${
+                      isHomePage && !scrolled
+                        ? "border-white/30 text-white/90"
+                        : "border-[#E2E8F0] text-[#475569]"
                     }`}
                   >
-                    {item.count}
+                    ROOM &amp; KEY CUSTODY
                   </span>
-                )}
-              </Link>
-            );
-          })}
-        </nav>
-      </header>
+                </Link>
 
-      <main className="flex-1 w-full max-w-[1120px] mx-auto px-4 py-6">
-        {otherTabUser && (
-          <div className="mb-4 border border-brass bg-paper px-4 py-2.5 radius flex flex-wrap items-center justify-between gap-2 text-[14px] text-board">
-            <span>
-              Another tab signed in as <strong>{otherTabUser}</strong>. Use an Incognito window to keep two accounts open side by side.
-            </span>
+                <nav aria-label="Primary" className="hidden lg:flex lg:flex-1 lg:justify-center items-center gap-8">
+                  {[
+                    { href: "/#campus-map", label: "Campus Map" },
+                    { href: "/rooms", label: "Room Register" },
+                    { href: "/#how-it-works", label: "How It Works" },
+                    { href: "/#rules", label: "Rules" },
+                  ].map((item) => (
+                    <Link
+                      key={item.href}
+                      href={item.href}
+                      className={`text-[12px] font-bold uppercase tracking-wider transition-colors whitespace-nowrap ${
+                        isHomePage && !scrolled
+                          ? "text-white/95 hover:text-[#FDBA74]"
+                          : "text-[#0B132B]/80 hover:text-[#E84A27]"
+                      }`}
+                    >
+                      {item.label}
+                    </Link>
+                  ))}
+                </nav>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  <Link
+                    href="/login"
+                    className="min-h-[40px] px-3.5 sm:px-4 rounded-md bg-[#E84A27] hover:bg-[#d13f20] text-white text-[13px] font-bold inline-flex items-center gap-1.5 transition-colors shadow-sm"
+                  >
+                    <span>Portal Login</span>
+                    <span aria-hidden="true">&rarr;</span>
+                  </Link>
+                </div>
+              </div>
+            </div>
+
+            {/* Mobile Sub-Nav Strip (Public Routes) */}
+            <nav
+              aria-label="Mobile navigation"
+              className={`lg:hidden px-4 flex items-center gap-5 overflow-x-auto no-scrollbar ${
+                isHomePage && !scrolled
+                  ? "bg-[#0B132B]/40 backdrop-blur-sm border-b border-white/15"
+                  : "bg-white border-b border-[#E2E8F0]"
+              }`}
+            >
+              {[
+                { href: "/#campus-map", label: "Campus Map" },
+                { href: "/rooms", label: "Room Register" },
+                { href: "/#how-it-works", label: "How It Works" },
+                { href: "/#rules", label: "Rules" },
+              ].map((item) => (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  className={`min-h-[40px] inline-flex items-center text-[11px] font-bold uppercase tracking-wider whitespace-nowrap shrink-0 ${
+                    isHomePage && !scrolled ? "text-white/95" : "text-[#0B132B]/80"
+                  }`}
+                >
+                  {item.label}
+                </Link>
+              ))}
+            </nav>
+          </header>
+
+          {isHomePage ? (
+            <main className="flex-1 w-full relative">{children}</main>
+          ) : (
+            <main className="flex-1 w-full">{children}</main>
+          )}
+        </>
+      ) : (
+        /* Portal Layout: Fixed Left Sidebar (w-64) + Main Workspace */
+        <div className="min-h-screen flex flex-col lg:flex-row bg-[#FAFAFA] text-[#0B132B]">
+          {/* Mobile Portal Header */}
+          <div className="lg:hidden h-14 bg-white border-b border-[#E2E8F0] px-4 flex items-center justify-between sticky top-0 z-30">
+            <Link href="/rooms" className="flex items-center gap-2 text-[#0B132B]">
+              <img src="/dvara-logo.png" alt="Dvara" className="h-7 w-auto object-contain" />
+              <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-[#F1F5F9] text-[#475569]">
+                {portalBadge}
+              </span>
+            </Link>
             <button
               type="button"
-              onClick={() => window.location.reload()}
-              className="font-semibold underline underline-offset-4 text-brass cursor-pointer shrink-0"
+              onClick={() => setSidebarOpen((o) => !o)}
+              className="px-3 py-1.5 rounded border border-[#E2E8F0] text-[12px] font-bold text-[#0B132B]"
             >
-              Sync this tab
+              {sidebarOpen ? "Close" : "Menu"}
             </button>
           </div>
-        )}
-        {children}
-      </main>
 
-      <footer className="border-t border-line mt-12">
-        <div className="max-w-[1120px] mx-auto px-4 py-4 flex flex-wrap items-center justify-between gap-3 text-[13px] text-board/75">
-          <span>Dvara — Lecture-hall room register</span>
-          {activeRole === "admin" && (
-            <Link
-              href="/lab"
-              className="min-h-[40px] inline-flex items-center underline underline-offset-4 hover:text-board"
-            >
-              Edge-case lab
-            </Link>
-          )}
+          {/* Fixed Left Sidebar */}
+          <aside
+            className={`${
+              sidebarOpen ? "flex" : "hidden"
+            } lg:flex flex-col justify-between w-full lg:w-64 lg:h-screen lg:sticky lg:top-0 bg-white border-r border-[#E2E8F0] shrink-0 z-20`}
+          >
+            <div>
+              {/* Top Brand + Portal Badge */}
+              <div className="p-5 border-b border-[#E2E8F0]">
+                <Link href="/rooms" className="inline-flex items-center text-[#0B132B]">
+                  <img src="/dvara-logo.png" alt="Dvara" className="h-8 w-auto object-contain" />
+                </Link>
+                <span className="mt-2.5 block w-fit font-mono text-[10px] font-bold uppercase tracking-widest px-2 py-0.5 rounded bg-[#F1F5F9] text-[#475569]">
+                  {portalBadge}
+                </span>
+              </div>
+
+              {/* Middle Navigation Links */}
+              <nav aria-label="Portal navigation" className="py-3 space-y-1">
+                {portalNavItems.map((item) => {
+                  const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
+                  return (
+                    <Link
+                      key={item.href}
+                      href={item.href}
+                      onClick={() => setSidebarOpen(false)}
+                      className={`px-5 py-2.5 flex items-center justify-between gap-2 text-[14px] transition-colors ${
+                        active
+                          ? "bg-[#FFF1EE] text-[#E84A27] font-bold border-l-[3px] border-[#E84A27]"
+                          : "text-[#0B132B]/80 font-medium hover:bg-[#FAFAFA] hover:text-[#0B132B] border-l-[3px] border-transparent"
+                      }`}
+                    >
+                      <span>{item.label}</span>
+                      {typeof item.count === "number" && item.count > 0 && (
+                        <span className="font-mono text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#E84A27] text-white">
+                          {item.count}
+                        </span>
+                      )}
+                    </Link>
+                  );
+                })}
+              </nav>
+            </div>
+
+            {/* Bottom Quota / Role Summary Card + Profile & Sign Out */}
+            <div className="p-4 space-y-3 border-t border-[#E2E8F0]">
+              {activeRole === "faculty" ? (
+                <div className="p-3.5 rounded-lg border border-[#E2E8F0] bg-[#FAFAFA] space-y-2 text-[12px]">
+                  <p className="font-mono text-[10px] font-bold uppercase tracking-wider text-[#475569]">
+                    Approval Summary
+                  </p>
+                  <div className="flex items-center justify-between">
+                    <span className="text-[#475569]">Pending Approvals</span>
+                    <span className="font-mono font-bold text-[#D97706]">
+                      {navCounts.requests}
+                    </span>
+                  </div>
+                </div>
+              ) : null}
+
+              <div className="flex items-center justify-between gap-2 pt-1">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="w-8 h-8 rounded-full bg-[#0B132B] text-white text-[11px] font-bold inline-flex items-center justify-center shrink-0">
+                    {displayInitials}
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-[13px] font-bold text-[#0B132B] truncate">{displayName}</p>
+                    <p className="font-mono text-[10.5px] text-[#475569] truncate">{displayRoll}</p>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={logout}
+                  className="px-2.5 py-1.5 rounded border border-[#E2E8F0] hover:border-[#0B132B] text-[11.5px] font-bold text-[#0B132B] cursor-pointer shrink-0 transition-colors"
+                >
+                  Sign Out
+                </button>
+              </div>
+            </div>
+          </aside>
+
+          {/* Main Portal Content */}
+          <main className="flex-1 min-w-0 p-4 sm:p-6 lg:p-8">{children}</main>
         </div>
-      </footer>
+      )}
 
       {toast && (
         <div
