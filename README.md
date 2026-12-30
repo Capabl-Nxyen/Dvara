@@ -51,32 +51,38 @@ Booking a lecture hall for a club or student event at **IIT Hyderabad** currentl
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="docs/screens/after/home-1366.png" alt="Room Register Desktop View" />
-      <br /><sub><strong>Room Register</strong> — availability ribbons, filters &amp; booking sheet</sub>
+      <img src="docs/screens/after/login-1440.png" alt="Portal Login with validated demo credentials" />
+      <br /><sub><strong>Portal Login (/login)</strong> — validated demo sign-in for Student, Faculty &amp; Security</sub>
     </td>
     <td width="50%" align="center">
-      <img src="docs/screens/after/door-lh3-1366.png" alt="Door Sign View for LH-3" />
+      <img src="docs/screens/after/rooms-1440.png" alt="Room Register with 7 seeded rooms and 3D Campus Map" />
+      <br /><sub><strong>Room Register (/rooms)</strong> — LH-1–LH-6, Seminar Hall &amp; 3D mini-map</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/screens/after/bookings-1440.png" alt="Student Bookings and Strike Appeals" />
+      <br /><sub><strong>My Bookings (/bookings)</strong> — real quota, passes, strikes &amp; appeal links</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/screens/after/requests-1440.png" alt="Faculty Approval Queue" />
+      <br /><sub><strong>Faculty Queue (/requests)</strong> — scoped requests with Approve / Reject</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/screens/after/desk-1440.png" alt="Security Desk Keypad Terminal" />
+      <br /><sub><strong>Security Desk (/desk)</strong> — EN / HI / TE 6-digit keypad &amp; active keys out</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/screens/after/door-lh3-1440.png" alt="Live Door Sign for LH-3" />
       <br /><sub><strong>Door Sign (/room/lh-3)</strong> — read-only hallway status, zero PII</sub>
     </td>
   </tr>
   <tr>
-    <td width="50%" align="center">
-      <img src="docs/screens/after/desk-1366.png" alt="Security Desk Keypad" />
-      <br /><sub><strong>Security Desk (/desk)</strong> — 6-digit keypad handover &amp; return check</sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="docs/screens/after/requests-1366.png" alt="Faculty Approval Queue" />
-      <br /><sub><strong>Faculty Queue (/requests)</strong> — approve or reject with reason</sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" align="center">
-      <img src="docs/screens/after/bookings-360.png" alt="Mobile Student Pass" />
-      <br /><sub><strong>Mobile Booking Pass (360 px)</strong> — 4-step tracker &amp; brass key code</sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="docs/screens/after/admin-1366.png" alt="Admin Console & Overrides" />
-      <br /><sub><strong>Admin Console (/admin)</strong> — move, release, reissue &amp; audit log</sub>
+    <td colspan="2" align="center">
+      <img src="docs/screens/after/scan-1440.png" alt="Door QR Directory" width="75%" />
+      <br /><sub><strong>Door QR Directory (/scan)</strong> — printable hallway plaques &amp; direct room links</sub>
     </td>
   </tr>
 </table>
