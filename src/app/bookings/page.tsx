@@ -52,7 +52,7 @@ function statusWord(status: BookingStatus): string {
 function MyBookingsInner() {
   const params = useSearchParams();
   const focusId = params.get("focus");
-  const { user, notify, refreshKey } = useSession();
+  const { user, demoMode, notify, refreshKey } = useSession();
   const [bookings, setBookings] = useState<BookingView[]>([]);
   const [standing, setStanding] = useState<StudentStanding | null>(null);
   const [loading, setLoading] = useState(true);
@@ -109,31 +109,25 @@ function MyBookingsInner() {
     }
   }
 
-  async function fetchSignedUrl(bookingId: string): Promise<string | undefined> {
-    try {
-      const res = await fetch(`/api/bookings/${bookingId}/approval-link`);
-      if (!res.ok) return undefined;
-      const data = await res.json();
-      return typeof data.url === "string" ? data.url : undefined;
-    } catch {
-      return undefined;
+  async function handleRemindFaculty(booking: BookingView) {
+    const res = await fetch(`/api/bookings/${booking.id}/nudge`, { method: "POST" });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      notify(data.error ?? "Reminder already sent recently.", "alert");
+      return;
     }
-  }
-
-  async function handleNudge(booking: BookingView, channel: "wa" | "mail") {
-    const signedUrl = await fetchSignedUrl(booking.id);
-    await fetch(`/api/bookings/${booking.id}/nudge`, { method: "POST" }).catch(() => {});
-    const url =
-      channel === "wa"
-        ? buildNudgeWhatsAppUrl(booking, signedUrl)
-        : buildNudgeMailtoUrl(booking, signedUrl);
-    window.open(url, "_blank", "noopener,noreferrer");
-    notify(signedUrl ? "Approval link opened (no login needed)" : "Reminder link opened");
+    notify(`Reminder queued for ${booking.facultyName ?? "faculty"}`);
     void loadData();
   }
 
+  function handleNudge(booking: BookingView, channel: "wa" | "mail") {
+    const url = channel === "wa" ? buildNudgeWhatsAppUrl(booking) : buildNudgeMailtoUrl(booking);
+    window.open(url, "_blank", "noopener,noreferrer");
+    notify("Reminder link opened (faculty login required)");
+  }
+
   async function handleCopyLink(booking: BookingView) {
-    const url = (await fetchSignedUrl(booking.id)) ?? buildFacultyRequestUrl(booking.id);
+    const url = buildFacultyRequestUrl(booking.id);
     try {
       await navigator.clipboard.writeText(url);
     } catch {
@@ -147,8 +141,26 @@ function MyBookingsInner() {
       document.execCommand("copy");
       document.body.removeChild(ta);
     }
-    await fetch(`/api/bookings/${booking.id}/nudge`, { method: "POST" }).catch(() => {});
     notify("Link copied");
+  }
+
+  function buildAppealLinks(booking: BookingView, reason: string) {
+    const dateStr = formatIstDateLabel(todayIstDate(new Date(booking.startsAt)));
+    const subject = `Strike appeal — ${booking.roomName} (${dateStr}) [${booking.id}]`;
+    const body = [
+      `Hello Room Office,`,
+      ``,
+      `I would like to request a review of the strike on my booking:`,
+      `Booking ID: ${booking.id}`,
+      `Room: ${booking.roomName}`,
+      `When: ${dateStr}, ${formatIstRange12(booking.startsAt, booking.endsAt)}`,
+      `Student: ${booking.userName}${booking.rollNo ? ` (${booking.rollNo})` : ""}`,
+      `Strike reason: ${reason}`,
+    ].join("\n");
+    return {
+      mailto: `mailto:admin@example.org?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`,
+      whatsapp: `https://wa.me/?text=${encodeURIComponent(body)}`,
+    };
   }
 
   return (
@@ -351,17 +363,24 @@ function MyBookingsInner() {
                     <div className="flex flex-wrap gap-2">
                       <button
                         type="button"
-                        onClick={() => void handleNudge(b, "wa")}
-                        className="min-h-[44px] px-3.5 radius border border-board bg-paper text-board text-[15px] font-medium cursor-pointer"
+                        onClick={() => void handleRemindFaculty(b)}
+                        className="min-h-[44px] px-3.5 radius bg-board text-sheet text-[15px] font-medium cursor-pointer"
                       >
-                        Nudge on WhatsApp
+                        Remind {b.facultyName ?? "faculty"}
                       </button>
                       <button
                         type="button"
-                        onClick={() => void handleNudge(b, "mail")}
+                        onClick={() => handleNudge(b, "wa")}
+                        className="min-h-[44px] px-3.5 radius border border-board bg-paper text-board text-[15px] font-medium cursor-pointer"
+                      >
+                        WhatsApp
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleNudge(b, "mail")}
                         className="min-h-[44px] px-3.5 radius border border-line bg-sheet text-board text-[15px] font-medium cursor-pointer"
                       >
-                        Nudge by email
+                        Email
                       </button>
                       <button
                         type="button"
@@ -370,6 +389,14 @@ function MyBookingsInner() {
                       >
                         Copy link
                       </button>
+                      {demoMode && (
+                        <Link
+                          href={`/requests?focus=${encodeURIComponent(b.id)}`}
+                          className="min-h-[44px] px-3.5 radius border border-brass text-brass inline-flex items-center text-[15px] font-medium"
+                        >
+                          Demo inbox
+                        </Link>
+                      )}
                     </div>
                   </div>
                 )}
@@ -411,14 +438,28 @@ function MyBookingsInner() {
                         ? ` (cleared: ${linkedStrike.clearReason})`
                         : ""}
                     </p>
-                    {!linkedStrike.clearedAt && (
-                      <Link
-                        href="/admin#strikes"
-                        className="inline-block text-[13px] font-semibold underline underline-offset-4 text-board hover:text-alert"
-                      >
-                        Think this is wrong? Ask Room Office
-                      </Link>
-                    )}
+                    {!linkedStrike.clearedAt && (() => {
+                      const appeal = buildAppealLinks(b, linkedStrike.reason);
+                      return (
+                        <div className="flex flex-wrap items-center gap-3 pt-1 text-[13px]">
+                          <span className="text-board/80">Think this is wrong? Ask Room Office:</span>
+                          <a
+                            href={appeal.mailto}
+                            className="font-semibold underline underline-offset-4 text-board hover:text-alert"
+                          >
+                            Email Room Office
+                          </a>
+                          <a
+                            href={appeal.whatsapp}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="font-semibold underline underline-offset-4 text-board hover:text-alert"
+                          >
+                            WhatsApp
+                          </a>
+                        </div>
+                      );
+                    })()}
                   </div>
                 )}
 
