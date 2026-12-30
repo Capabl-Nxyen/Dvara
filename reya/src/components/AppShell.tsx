@@ -109,6 +109,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [otherTabUser, setOtherTabUser] = useState<string | null>(null);
   const [toast, setToast] = useState<{ message: string; tone: "board" | "alert" } | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
+  const [scrolled, setScrolled] = useState(false);
+
+  useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > 40);
+    onScroll();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, []);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const tabUserIdRef = useRef<string | null>(null);
   const prevCountsRef = useRef<NavCounts | null>(null);
@@ -441,67 +449,94 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     >
       {isPublicRoute ? (
         <>
-          {/* 2-Tier Institutional Header (Public Routes Only) */}
-          <header className="sticky top-0 z-40">
-            {/* Tier 1 — Official Campus Status Ticker */}
-            <div className="h-8 bg-[#0B132B] text-[#FAFAFA] px-4 flex items-center justify-center overflow-hidden border-b border-[#060A17]">
-              <p className="font-mono text-[10.5px] sm:text-[11px] tracking-wider uppercase whitespace-nowrap truncate">
-                INDIAN INSTITUTE OF TECHNOLOGY HYDERABAD / ESTATE &amp; SECURITY OFFICE / ROOM &amp; KEY CUSTODY PORTAL
-                <span className="mx-3 text-white/30">|</span>
-                <span className="inline-flex items-center gap-1.5 text-[#CCFBF1]">
-                  <span className="w-1.5 h-1.5 rounded-full bg-[#0F766E] inline-block" />
-                  LIVE SYNC: ACTIVE
-                </span>
-                <span className="mx-3 text-white/30">|</span>
-                <span>SECURITY DESK EXT: 2240</span>
-              </p>
-            </div>
+          {/* On home page (/), float the navbar cleanly over the full-bleed hero video */}
+          <header
+            className={
+              isHomePage
+                ? `fixed top-0 left-0 right-0 z-40 transition-colors duration-300 ${
+                    scrolled
+                      ? "bg-white/95 backdrop-blur-md border-b border-[#E2E8F0] shadow-xs"
+                      : "bg-gradient-to-b from-[#0B132B]/70 via-[#0B132B]/30 to-transparent"
+                  }`
+                : "sticky top-0 z-40"
+            }
+          >
+            {/* Tier 1 — Official Campus Status Ticker (hidden over home video hero) */}
+            {!isHomePage && (
+              <div className="h-8 bg-[#0B132B] text-[#FAFAFA] px-4 flex items-center justify-center overflow-hidden border-b border-[#060A17]">
+                <p className="font-mono text-[10.5px] sm:text-[11px] tracking-wider uppercase whitespace-nowrap truncate">
+                  INDIAN INSTITUTE OF TECHNOLOGY HYDERABAD / ESTATE &amp; SECURITY OFFICE / ROOM &amp; KEY CUSTODY PORTAL
+                  <span className="mx-3 text-white/30">|</span>
+                  <span className="inline-flex items-center gap-1.5 text-[#CCFBF1]">
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#0F766E] inline-block" />
+                    LIVE SYNC: ACTIVE
+                  </span>
+                  <span className="mx-3 text-white/30">|</span>
+                  <span>SECURITY DESK EXT: 2240</span>
+                </p>
+              </div>
+            )}
 
-            {/* Tier 2 — Main Navigation Bar */}
-            <div className="h-16 bg-white border-b border-[#E2E8F0]">
+            {/* Main Navigation Bar */}
+            <div
+              className={`h-16 transition-colors duration-300 ${
+                isHomePage && !scrolled
+                  ? "bg-transparent"
+                  : isHomePage
+                    ? "bg-transparent"
+                    : "bg-white border-b border-[#E2E8F0]"
+              }`}
+            >
               <div className="max-w-[1280px] mx-auto px-4 sm:px-6 h-full flex items-center justify-between gap-4">
-                <Link href="/" className="flex items-center gap-2.5 shrink-0 text-[#0B132B]">
+                <Link
+                  href="/"
+                  className={`flex items-center gap-2.5 shrink-0 transition-colors ${
+                    isHomePage && !scrolled ? "text-white" : "text-[#0B132B]"
+                  }`}
+                >
                   <img
                     src="/dvara-logo.png"
                     alt="Dvara"
-                    className="h-8 w-auto object-contain"
+                    className={`h-8 w-auto object-contain transition-all ${
+                      isHomePage && !scrolled ? "rounded bg-white/95 px-1.5 py-0.5" : ""
+                    }`}
                   />
-                  <span className="hidden sm:inline-block border-l border-[#E2E8F0] pl-2.5 text-[9.5px] font-bold tracking-widest uppercase text-[#475569]">
+                  <span
+                    className={`hidden sm:inline-block pl-2.5 text-[9.5px] font-bold tracking-widest uppercase border-l ${
+                      isHomePage && !scrolled
+                        ? "border-white/30 text-white/90"
+                        : "border-[#E2E8F0] text-[#475569]"
+                    }`}
+                  >
                     ROOM &amp; KEY CUSTODY
                   </span>
                 </Link>
 
                 <nav aria-label="Primary" className="hidden lg:flex lg:flex-1 lg:justify-center items-center gap-8">
-                  <Link
-                    href="/#campus-map"
-                    className="text-[12px] font-bold uppercase tracking-wider text-[#0B132B]/80 hover:text-[#E84A27] transition-colors whitespace-nowrap"
-                  >
-                    Campus Map
-                  </Link>
-                  <Link
-                    href="/rooms"
-                    className="text-[12px] font-bold uppercase tracking-wider text-[#0B132B]/80 hover:text-[#E84A27] transition-colors whitespace-nowrap"
-                  >
-                    Room Register
-                  </Link>
-                  <Link
-                    href="/#how-it-works"
-                    className="text-[12px] font-bold uppercase tracking-wider text-[#0B132B]/80 hover:text-[#E84A27] transition-colors whitespace-nowrap"
-                  >
-                    How It Works
-                  </Link>
-                  <Link
-                    href="/#rules"
-                    className="text-[12px] font-bold uppercase tracking-wider text-[#0B132B]/80 hover:text-[#E84A27] transition-colors whitespace-nowrap"
-                  >
-                    Rules
-                  </Link>
+                  {[
+                    { href: "/#campus-map", label: "Campus Map" },
+                    { href: "/rooms", label: "Room Register" },
+                    { href: "/#how-it-works", label: "How It Works" },
+                    { href: "/#rules", label: "Rules" },
+                  ].map((item) => (
+                    <Link
+                      key={item.href}
+                      href={item.href}
+                      className={`text-[12px] font-bold uppercase tracking-wider transition-colors whitespace-nowrap ${
+                        isHomePage && !scrolled
+                          ? "text-white/95 hover:text-[#FDBA74]"
+                          : "text-[#0B132B]/80 hover:text-[#E84A27]"
+                      }`}
+                    >
+                      {item.label}
+                    </Link>
+                  ))}
                 </nav>
 
                 <div className="flex items-center gap-2 shrink-0">
                   <Link
                     href="/login"
-                    className="min-h-[40px] px-3.5 sm:px-4 rounded-md bg-[#E84A27] hover:bg-[#d13f20] text-white text-[13px] font-bold inline-flex items-center gap-1.5 transition-colors"
+                    className="min-h-[40px] px-3.5 sm:px-4 rounded-md bg-[#E84A27] hover:bg-[#d13f20] text-white text-[13px] font-bold inline-flex items-center gap-1.5 transition-colors shadow-sm"
                   >
                     <span>Portal Login</span>
                     <span aria-hidden="true">&rarr;</span>
@@ -513,32 +548,28 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             {/* Mobile Sub-Nav Strip (Public Routes) */}
             <nav
               aria-label="Mobile navigation"
-              className="lg:hidden bg-white border-b border-[#E2E8F0] px-4 flex items-center gap-5 overflow-x-auto no-scrollbar"
+              className={`lg:hidden px-4 flex items-center gap-5 overflow-x-auto no-scrollbar ${
+                isHomePage && !scrolled
+                  ? "bg-[#0B132B]/40 backdrop-blur-sm border-b border-white/15"
+                  : "bg-white border-b border-[#E2E8F0]"
+              }`}
             >
-              <Link
-                href="/#campus-map"
-                className="min-h-[40px] inline-flex items-center text-[11px] font-bold uppercase tracking-wider text-[#0B132B]/80 whitespace-nowrap shrink-0"
-              >
-                Campus Map
-              </Link>
-              <Link
-                href="/rooms"
-                className="min-h-[40px] inline-flex items-center text-[11px] font-bold uppercase tracking-wider text-[#0B132B]/80 whitespace-nowrap shrink-0"
-              >
-                Room Register
-              </Link>
-              <Link
-                href="/#how-it-works"
-                className="min-h-[40px] inline-flex items-center text-[11px] font-bold uppercase tracking-wider text-[#0B132B]/80 whitespace-nowrap shrink-0"
-              >
-                How It Works
-              </Link>
-              <Link
-                href="/#rules"
-                className="min-h-[40px] inline-flex items-center text-[11px] font-bold uppercase tracking-wider text-[#0B132B]/80 whitespace-nowrap shrink-0"
-              >
-                Rules
-              </Link>
+              {[
+                { href: "/#campus-map", label: "Campus Map" },
+                { href: "/rooms", label: "Room Register" },
+                { href: "/#how-it-works", label: "How It Works" },
+                { href: "/#rules", label: "Rules" },
+              ].map((item) => (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  className={`min-h-[40px] inline-flex items-center text-[11px] font-bold uppercase tracking-wider whitespace-nowrap shrink-0 ${
+                    isHomePage && !scrolled ? "text-white/95" : "text-[#0B132B]/80"
+                  }`}
+                >
+                  {item.label}
+                </Link>
+              ))}
             </nav>
           </header>
 

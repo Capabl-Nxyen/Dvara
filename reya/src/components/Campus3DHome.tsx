@@ -1080,71 +1080,62 @@ export function Campus3DHome() {
 
   return (
     <div className="w-full bg-[#FAFAFA] text-[#0B132B]">
-      {/* SECTION 1: Full-Bleed Vivid Video Hero (Left-Aligned Brand Showcase) */}
-      <section className="relative min-h-[calc(100vh-96px)] w-full overflow-hidden flex items-center py-16 px-4 sm:px-6 bg-[#0B132B]">
+      {/* SECTION 1: Full-Bleed Silent Video Hero (Centered Title + Motive, Navbar Overlaid) */}
+      <section className="relative min-h-screen w-full overflow-hidden flex items-center justify-center pt-20 pb-16 px-4 sm:px-6 bg-[#0B132B]">
         <video
           src="/dvara-hero.mp4"
           autoPlay
           loop
           muted
           playsInline
-          className="absolute inset-0 h-full w-full object-cover object-left scale-105"
+          preload="auto"
+          className="absolute inset-0 h-full w-full object-cover object-center scale-[1.02]"
         />
+        {/* Soft balanced vignette so centered title & top navbar both read effortlessly */}
         <div
           aria-hidden="true"
-          className="absolute inset-0 bg-gradient-to-r from-[#0B132B]/85 via-[#0B132B]/45 to-transparent"
+          className="absolute inset-0 bg-gradient-to-b from-[#0B132B]/55 via-[#0B132B]/40 to-[#0B132B]/70"
         />
 
-        <div className="relative z-10 max-w-[1280px] mx-auto w-full">
-          <div className="max-w-2xl">
-            {/* Minimal Geometric IITH Institutional Badge */}
-            <div className="inline-flex items-center gap-2.5 px-3.5 py-1.5 rounded border border-white/25 bg-[#0B132B]/65 backdrop-blur-xs text-[11px] font-mono font-bold uppercase tracking-widest text-white">
-              <svg
-                viewBox="0 0 20 20"
-                className="w-4 h-4 text-[#E84A27] shrink-0"
-                fill="none"
-                aria-hidden="true"
-              >
-                <rect x="2" y="2" width="16" height="16" rx="2" stroke="currentColor" strokeWidth="2" />
-                <path d="M6 14V6h4l4 8" stroke="#FFFFFF" strokeWidth="1.8" strokeLinecap="square" />
-              </svg>
-              <span>IIT HYDERABAD · KANDI CAMPUS</span>
-            </div>
+        <div className="relative z-10 max-w-3xl mx-auto w-full text-center flex flex-col items-center">
+          {/* Minimal Institutional Badge */}
+          <div className="inline-flex items-center gap-2.5 px-3.5 py-1.5 rounded-full border border-white/30 bg-[#0B132B]/45 backdrop-blur-sm text-[11px] font-mono font-bold uppercase tracking-widest text-white">
+            <span className="w-1.5 h-1.5 rounded-full bg-[#FB923C]" aria-hidden="true" />
+            <span>IIT HYDERABAD · KANDI CAMPUS</span>
+          </div>
 
-            {/* Massive Bold Wordmark */}
-            <h1 className="mt-5 text-5xl sm:text-7xl lg:text-8xl font-black tracking-tight text-white leading-none">
-              Dvara<span className="text-[#E84A27]">.</span>
-            </h1>
+          {/* Massive Centered Wordmark */}
+          <h1 className="mt-5 text-6xl sm:text-8xl font-black tracking-tight text-white leading-none drop-shadow-[0_4px_24px_rgba(11,19,43,0.45)]">
+            Dvara<span className="text-[#FB923C]">.</span>
+          </h1>
 
-            {/* Punchy 1-line Tagline */}
-            <p className="mt-4 text-xl sm:text-3xl font-bold tracking-tight text-white">
-              Every campus room. Tracked to the key.
-            </p>
+          {/* Short Motive */}
+          <p className="mt-4 text-xl sm:text-3xl font-bold tracking-tight text-white drop-shadow-[0_2px_12px_rgba(11,19,43,0.5)]">
+            Every campus room. Tracked to the key.
+          </p>
 
-            {/* Short 1-line Description */}
-            <p className="mt-3 text-[15px] sm:text-[17px] text-white/85 leading-relaxed max-w-xl">
-              One platform for classroom bookings, faculty approvals, and physical key handover—built to replace WhatsApp groups and paper registers.
-            </p>
+          <p className="mt-3 text-[15px] sm:text-[17px] text-white/90 leading-relaxed max-w-xl drop-shadow-[0_1px_8px_rgba(11,19,43,0.55)]">
+            Book classrooms without double-bookings, WhatsApp chases, or missing keys — from faculty approval to physical handover.
+          </p>
 
-            {/* Two Crisp Rectangular Buttons */}
-            <div className="mt-8 flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-3">
-              <button
-                type="button"
-                onClick={scrollToMap}
-                className="min-h-[48px] px-6 py-3 rounded-md bg-[#E84A27] hover:bg-[#d13f20] text-white text-[15px] font-bold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
-              >
-                <span>Explore 3D Campus Map</span>
-                <span aria-hidden="true">&darr;</span>
-              </button>
+          {/* Crisp CTAs */}
+          <div className="mt-8 flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-3 w-full sm:w-auto">
+            <button
+              type="button"
+              onClick={scrollToMap}
+              className="min-h-[48px] px-7 py-3 rounded-md bg-[#E84A27] hover:bg-[#d13f20] text-white text-[15px] font-bold inline-flex items-center justify-center gap-2 transition-colors shadow-lg cursor-pointer"
+            >
+              <span>Explore 3D Campus Map</span>
+              <span aria-hidden="true">&darr;</span>
+            </button>
 
-              <Link
-                href="/#how-it-works"
-                className="min-h-[48px] px-6 py-3 rounded-md border border-white/75 bg-transparent hover:bg-white/10 text-white text-[15px] font-bold inline-flex items-center justify-center gap-2 transition-colors"
-              >
-                <span>How It Works</span>
-                <span aria-hidden="true">&rarr;</span>
-              </Link>
-            </div>
+            <Link
+              href="/rooms"
+              className="min-h-[48px] px-7 py-3 rounded-md border border-white/80 bg-[#0B132B]/25 hover:bg-white/15 backdrop-blur-xs text-white text-[15px] font-bold inline-flex items-center justify-center gap-2 transition-colors"
+            >
+              <span>Open Room Register</span>
+              <span aria-hidden="true">&rarr;</span>
+            </Link>
           </div>
         </div>
       </section>
