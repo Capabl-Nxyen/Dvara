@@ -440,10 +440,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <header
             className={
               isHomePage
-                ? `fixed top-0 left-0 right-0 z-40 transition-colors duration-300 ${
+                ? `bg-[#0B132B] sm:bg-transparent sticky sm:fixed top-0 left-0 right-0 z-40 transition-colors duration-300 ${
                     scrolled
-                      ? "bg-white/95 backdrop-blur-md border-b border-[#E2E8F0] shadow-xs"
-                      : "bg-gradient-to-b from-[#0B132B]/70 via-[#0B132B]/30 to-transparent"
+                      ? "sm:bg-white/95 sm:backdrop-blur-md sm:border-b sm:border-[#E2E8F0] sm:shadow-xs"
+                      : "sm:bg-gradient-to-b sm:from-[#0B132B]/70 sm:via-[#0B132B]/30 sm:to-transparent"
                   }`
                 : "sticky top-0 z-40"
             }
@@ -464,26 +464,33 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
             {/* Main Navigation Bar */}
             <div
-              className={`h-16 transition-colors duration-300 ${
-                isHomePage && !scrolled
+              className={`h-14 sm:h-16 transition-colors duration-300 ${
+                isHomePage
                   ? "bg-transparent"
-                  : isHomePage
-                    ? "bg-transparent"
-                    : "bg-white border-b border-[#E2E8F0]"
+                  : "bg-white border-b border-[#E2E8F0]"
               }`}
             >
               <div className="max-w-[1280px] mx-auto px-4 sm:px-6 h-full flex items-center justify-between gap-4">
                 <Link
                   href="/"
                   className={`flex items-center gap-2.5 shrink-0 transition-colors ${
-                    isHomePage && !scrolled ? "text-white" : "text-[#0B132B]"
+                    isHomePage && !scrolled ? "text-white" : "text-white sm:text-[#0B132B]"
                   }`}
                 >
                   <img
                     src={isHomePage && !scrolled ? "/dvara-logo-light.png" : "/dvara-logo.png"}
                     alt="Dvara"
-                    className="h-8 w-auto object-contain transition-all"
+                    className={`h-7 sm:h-8 w-auto object-contain transition-all ${
+                      isHomePage && scrolled ? "hidden sm:block" : ""
+                    }`}
                   />
+                  {isHomePage && scrolled && (
+                    <img
+                      src="/dvara-logo-light.png"
+                      alt="Dvara"
+                      className="h-7 w-auto object-contain sm:hidden"
+                    />
+                  )}
                   <span
                     className={`hidden sm:inline-block pl-2.5 text-[9.5px] font-bold tracking-widest uppercase border-l ${
                       isHomePage && !scrolled
@@ -531,9 +538,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             {/* Mobile Sub-Nav Strip (Public Routes) */}
             <nav
               aria-label="Mobile navigation"
-              className={`lg:hidden px-4 flex items-center gap-5 overflow-x-auto no-scrollbar ${
-                isHomePage && !scrolled
-                  ? "bg-[#0B132B]/40 backdrop-blur-sm border-b border-white/15"
+              className={`lg:hidden px-4 flex items-center justify-between gap-3 overflow-x-auto no-scrollbar ${
+                isHomePage
+                  ? "bg-[#0B132B] border-b border-white/10 sm:bg-[#0B132B]/40 sm:backdrop-blur-sm sm:border-white/15"
                   : "bg-white border-b border-[#E2E8F0]"
               }`}
             >
@@ -546,8 +553,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 <Link
                   key={item.href}
                   href={item.href}
-                  className={`min-h-[40px] inline-flex items-center text-[11px] font-bold uppercase tracking-wider whitespace-nowrap shrink-0 ${
-                    isHomePage && !scrolled ? "text-white/95" : "text-[#0B132B]/80"
+                  className={`min-h-[38px] inline-flex items-center text-[11px] font-bold uppercase tracking-wider whitespace-nowrap shrink-0 ${
+                    isHomePage ? "text-white/90" : "text-[#0B132B]/80"
                   }`}
                 >
                   {item.label}
