@@ -448,11 +448,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 : "sticky top-0 z-40"
             }
           >
-            {/* Tier 1 — Official Campus Status Ticker (hidden over home video hero) */}
+            {/* Tier 1 — Official Campus Status Ticker (hidden on mobile & home video hero) */}
             {!isHomePage && (
-              <div className="h-8 bg-[#0B132B] text-[#FAFAFA] px-4 flex items-center justify-center overflow-hidden border-b border-[#060A17]">
-                <p className="font-mono text-[10.5px] sm:text-[11px] tracking-wider uppercase whitespace-nowrap truncate">
-                  INDIAN INSTITUTE OF TECHNOLOGY HYDERABAD / ESTATE &amp; SECURITY OFFICE / ROOM &amp; KEY CUSTODY PORTAL
+              <div className="hidden sm:flex h-8 bg-[#0B132B] text-[#FAFAFA] px-4 items-center justify-center overflow-hidden border-b border-[#060A17]">
+                <p className="font-mono text-[11px] tracking-wider uppercase whitespace-nowrap truncate">
+                  INDIAN INSTITUTE OF TECHNOLOGY HYDERABAD / ROOM &amp; KEY CUSTODY PORTAL
                   <span className="mx-3 text-white/30">|</span>
                   <span className="inline-flex items-center gap-1.5 text-[#CCFBF1]">
                     <span className="w-1.5 h-1.5 rounded-full bg-[#0F766E] inline-block" />

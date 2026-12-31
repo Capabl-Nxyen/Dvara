@@ -178,11 +178,11 @@ export default function LoginPage() {
           </div>
 
           {/* One-tap demo helper */}
-          <div className="flex items-center justify-between gap-3 rounded-xl bg-[#FFF7ED] border border-[#FED7AA] px-3.5 py-3">
-            <div className="min-w-0">
-              <p className="text-[12px] font-bold text-[#9A3412] flex items-center gap-1.5">
+          <div className="w-full min-w-0 flex items-center justify-between gap-3 rounded-xl bg-[#FFF7ED] border border-[#FED7AA] px-3.5 py-3">
+            <div className="flex-1 min-w-0">
+              <p className="text-[12px] font-bold text-[#9A3412] flex items-center gap-1.5 truncate">
                 <Sparkles className="w-3.5 h-3.5 shrink-0 text-[#E84A27]" />
-                <span>Demo {active.label} account</span>
+                <span className="truncate">Demo {active.label} account</span>
               </p>
               <p className="text-[11.5px] text-[#9A3412]/80 truncate mt-0.5">
                 {active.scope}
