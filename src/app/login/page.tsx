@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useState } from "react";
+import { ArrowLeft, ArrowRight, GraduationCap, KeyRound, Sparkles, UserCheck } from "lucide-react";
 import { useSession } from "@/components/AppShell";
 import type { DemoPersonaKey } from "@/lib/types";
 
@@ -11,40 +12,48 @@ const DEMO_ROLES: Record<
   RoleTab,
   {
     label: string;
+    shortLabel: string;
     personaKey: DemoPersonaKey;
     name: string;
     email: string;
     idCode: string;
     scope: string;
     routeLabel: string;
+    icon: typeof GraduationCap;
   }
 > = {
   student: {
     label: "Student",
+    shortLabel: "Student",
     personaKey: "student",
     name: "Aarav Kulkarni",
     email: "student@example.org",
     idCode: "CS23BTECH1101",
-    scope: "Request classrooms, track faculty approval SLA, view 6-digit key codes & strikes.",
-    routeLabel: "Room Register (/rooms)",
+    scope: "Book classrooms, track faculty approval, and view your 6-digit key code.",
+    routeLabel: "Room Register",
+    icon: GraduationCap,
   },
   faculty: {
     label: "Faculty",
+    shortLabel: "Faculty",
     personaKey: "faculty",
     name: "Dr. Kavita Rao",
     email: "faculty@example.org",
     idCode: "FAC-CSE-04",
-    scope: "Review pending room requests naming you, approve or reject with reason.",
-    routeLabel: "Faculty Inbox (/requests)",
+    scope: "Review room requests naming you and approve or reject with a reason.",
+    routeLabel: "Faculty Inbox",
+    icon: UserCheck,
   },
   security: {
     label: "Security Guard",
+    shortLabel: "Security",
     personaKey: "security",
     name: "Security Desk",
     email: "security@example.org",
     idCode: "KEY-DESK-01",
-    scope: "Verify 6-digit key code on keypad, hand over brass keys, and log room return condition.",
-    routeLabel: "Security Key Desk (/desk)",
+    scope: "Verify 6-digit pickup codes, hand over keys, and log return condition.",
+    routeLabel: "Key Desk",
+    icon: KeyRound,
   },
 };
 
@@ -82,7 +91,7 @@ export default function LoginPage() {
 
     if (!trimmedEmail || !trimmedName || !trimmedId) {
       setError(
-        `Please enter the ${active.label} demo credentials or click "Fill Demo Credentials" before signing in.`
+        `Enter the ${active.label} demo credentials or tap "Auto-fill" above to sign in.`
       );
       return;
     }
@@ -93,7 +102,7 @@ export default function LoginPage() {
       trimmedId !== active.idCode.toLowerCase()
     ) {
       setError(
-        `Those credentials don't match the ${active.label} demo account. Click "Fill Demo Credentials" to auto-fill.`
+        `Those credentials don't match the ${active.label} demo account. Tap "Auto-fill" to populate them.`
       );
       return;
     }
@@ -111,216 +120,210 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="min-h-[calc(100vh-96px)] bg-[#FAFAFA] flex items-center justify-center p-4 sm:p-8">
-      <div className="w-full max-w-4xl grid grid-cols-1 md:grid-cols-12 border-2 border-[#0B132B] shadow-[6px_6px_0px_#0B132B] rounded-xl overflow-hidden bg-white">
-        {/* Left Side — Institutional Notice */}
-        <div className="md:col-span-5 bg-[#0B132B] text-white p-7 sm:p-8 flex flex-col justify-between gap-8">
-          <div>
-            <img
-              src="/dvara-logo-light.png"
-              alt="Dvara"
-              className="h-9 w-auto object-contain"
-            />
-            <p className="font-mono text-[11px] uppercase tracking-widest text-[#CCFBF1] mt-6">
-              IITH Kandi Campus · Estate &amp; Security
-            </p>
-            <h1 className="mt-2 text-2xl font-bold leading-snug">
-              Room &amp; Physical Key Custody Portal
-            </h1>
-            <p className="mt-3 text-[13.5px] text-white/75 leading-relaxed">
-              Every classroom booking enforces faculty approval SLAs, PostgreSQL overlap locks, and a 6-digit security desk key handshake.
-            </p>
-          </div>
-
-          <div className="border border-white/20 bg-white/5 rounded-lg p-4">
-            <p className="font-mono text-[11px] uppercase tracking-wider text-[#FEF3C7] font-bold">
-              Demo Environment — Sample Data Active
-            </p>
-            <p className="mt-1.5 text-[12.5px] text-white/80 leading-relaxed">
-              Use the role tabs on the right to switch between Student, Faculty, and Security Guard perspectives in one click.
-            </p>
-            {!loggedOut && user && (
-              <div className="mt-3 pt-3 border-t border-white/15 flex items-center justify-between gap-2 text-[12px]">
-                <span className="text-white/90">
-                  Signed in: <strong>{user.fullName}</strong>
-                </span>
-                <button
-                  type="button"
-                  onClick={logout}
-                  className="text-[#FEF3C7] underline underline-offset-4 font-semibold cursor-pointer"
-                >
-                  Log out
-                </button>
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* Right Side — Crisp Role Selector Tabs */}
-        <form
-          onSubmit={(e) => void handleSignIn(e)}
-          noValidate
-          className="md:col-span-7 p-7 sm:p-8 flex flex-col justify-between gap-6"
+    <div className="min-h-[calc(100vh-96px)] bg-gradient-to-b from-[#FAFAFA] via-[#F4F5F7] to-[#FAFAFA] flex flex-col items-center justify-center px-4 py-8 sm:py-12">
+      <div className="w-full max-w-[460px] space-y-5">
+        {/* Top back link */}
+        <Link
+          href="/"
+          className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-[#64748B] hover:text-[#0B132B] transition-colors"
         >
-          <div>
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="text-lg font-bold text-[#14213D]">Portal Sign In</h2>
-              <Link
-                href="/"
-                className="text-[12.5px] font-bold text-[#525D73] hover:text-[#14213D]"
-              >
-                &larr; Back to Home
-              </Link>
-            </div>
+          <ArrowLeft className="w-4 h-4" />
+          <span>Back to home</span>
+        </Link>
 
-            {/* Role Selector Tabs */}
-            <div
-              role="tablist"
-              aria-label="Select portal role"
-              className="mt-4 grid grid-cols-3 border-2 border-[#14213D] rounded-lg overflow-hidden"
-            >
-              {(["student", "faculty", "security"] as RoleTab[]).map((tab) => {
-                const isSelected = selectedTab === tab;
-                return (
-                  <button
-                    key={tab}
-                    type="button"
-                    role="tab"
-                    aria-selected={isSelected}
-                    onClick={() => handleSelectTab(tab)}
-                    className={`py-2.5 px-2 text-[12.5px] font-bold transition-colors cursor-pointer ${
-                      isSelected
-                        ? "bg-[#14213D] text-white"
-                        : "bg-white text-[#14213D] hover:bg-[#F4EFE6]"
-                    }`}
-                  >
-                    {DEMO_ROLES[tab].label}
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* Credentials Form */}
-            <div className="mt-5 space-y-3.5">
-              <div>
-                <label
-                  htmlFor="login-email"
-                  className="block text-[11.5px] font-bold uppercase tracking-wider text-[#525D73] mb-1"
-                >
-                  Institutional Email
-                </label>
-                <input
-                  id="login-email"
-                  type="email"
-                  value={email}
-                  onChange={(e) => {
-                    setEmail(e.target.value);
-                    if (error) setError(null);
-                  }}
-                  placeholder={active.email}
-                  autoComplete="off"
-                  className={`w-full px-3.5 py-2.5 rounded-md border text-[14px] font-mono text-[#14213D] bg-white focus:outline-none focus:ring-2 focus:ring-[#14213D]/20 transition-colors ${
-                    error && !email.trim()
-                      ? "border-[#B42318] bg-[#FEF3F2]"
-                      : "border-[#DDD5C7] focus:border-[#14213D]"
-                  }`}
-                />
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label
-                    htmlFor="login-persona"
-                    className="block text-[11.5px] font-bold uppercase tracking-wider text-[#525D73] mb-1"
-                  >
-                    Persona
-                  </label>
-                  <input
-                    id="login-persona"
-                    type="text"
-                    value={personaName}
-                    onChange={(e) => {
-                      setPersonaName(e.target.value);
-                      if (error) setError(null);
-                    }}
-                    placeholder={active.name}
-                    autoComplete="off"
-                    className={`w-full px-3.5 py-2 rounded-md border text-[13.5px] text-[#14213D] bg-white focus:outline-none focus:ring-2 focus:ring-[#14213D]/20 transition-colors ${
-                      error && !personaName.trim()
-                        ? "border-[#B42318] bg-[#FEF3F2]"
-                        : "border-[#DDD5C7] focus:border-[#14213D]"
-                    }`}
-                  />
-                </div>
-                <div>
-                  <label
-                    htmlFor="login-id-code"
-                    className="block text-[11.5px] font-bold uppercase tracking-wider text-[#525D73] mb-1"
-                  >
-                    ID Code
-                  </label>
-                  <input
-                    id="login-id-code"
-                    type="text"
-                    value={idCode}
-                    onChange={(e) => {
-                      setIdCode(e.target.value);
-                      if (error) setError(null);
-                    }}
-                    placeholder={active.idCode}
-                    autoComplete="off"
-                    className={`w-full px-3.5 py-2 rounded-md border text-[13.5px] font-mono text-[#14213D] bg-white focus:outline-none focus:ring-2 focus:ring-[#14213D]/20 transition-colors ${
-                      error && !idCode.trim()
-                        ? "border-[#B42318] bg-[#FEF3F2]"
-                        : "border-[#DDD5C7] focus:border-[#14213D]"
-                    }`}
-                  />
-                </div>
-              </div>
-
-              {error && (
-                <div
-                  role="alert"
-                  className="p-3 rounded-md border border-[#B42318]/40 bg-[#FEF3F2] text-[12.5px] font-medium text-[#B42318] flex items-center justify-between gap-3"
-                >
-                  <span>{error}</span>
-                  {email.trim() && personaName.trim() && idCode.trim() && (
-                    <button
-                      type="button"
-                      disabled={submitting}
-                      onClick={() => void handleSignIn()}
-                      className="shrink-0 px-2.5 py-1 rounded border border-[#B42318] bg-white hover:bg-[#FEE4E2] text-[12px] font-bold text-[#B42318] cursor-pointer disabled:opacity-60"
-                    >
-                      Retry
-                    </button>
-                  )}
-                </div>
-              )}
-
-              <div className="p-3 rounded-md border border-[#DDD5C7] bg-[#F4EFE6] text-[12.5px] text-[#14213D]">
-                <span className="font-bold">Access scope:</span> {active.scope}
-              </div>
-            </div>
+        {/* Main clean card */}
+        <div className="bg-white border border-[#E2E8F0] rounded-2xl shadow-xl shadow-slate-200/60 p-6 sm:p-8 space-y-6">
+          {/* Header */}
+          <div className="text-center space-y-2">
+            <img
+              src="/dvara-logo.png"
+              alt="Dvara"
+              className="h-8 w-auto object-contain mx-auto"
+            />
+            <h1 className="text-[24px] font-black tracking-tight text-[#0B132B] pt-1">
+              Portal sign in
+            </h1>
+            <p className="text-[14px] text-[#64748B] leading-relaxed">
+              Choose your role to open {active.routeLabel.toLowerCase()}.
+            </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3 pt-2">
+          {/* Segmented role switcher */}
+          <div
+            role="tablist"
+            aria-label="Select portal role"
+            className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#F1F5F9] border border-[#E2E8F0]"
+          >
+            {(["student", "faculty", "security"] as RoleTab[]).map((tab) => {
+              const isSelected = selectedTab === tab;
+              const Icon = DEMO_ROLES[tab].icon;
+              return (
+                <button
+                  key={tab}
+                  type="button"
+                  role="tab"
+                  aria-selected={isSelected}
+                  onClick={() => handleSelectTab(tab)}
+                  className={`min-h-[42px] px-2 rounded-lg text-[12.5px] font-bold inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                    isSelected
+                      ? "bg-white text-[#0B132B] shadow-sm border border-[#E2E8F0]"
+                      : "text-[#64748B] hover:text-[#0B132B]"
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">{DEMO_ROLES[tab].shortLabel}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* One-tap demo helper */}
+          <div className="flex items-center justify-between gap-3 rounded-xl bg-[#FFF7ED] border border-[#FED7AA] px-3.5 py-3">
+            <div className="min-w-0">
+              <p className="text-[12px] font-bold text-[#9A3412] flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5 shrink-0 text-[#E84A27]" />
+                <span>Demo {active.label} account</span>
+              </p>
+              <p className="text-[11.5px] text-[#9A3412]/80 truncate mt-0.5">
+                {active.scope}
+              </p>
+            </div>
             <button
               type="button"
               onClick={handleFillDemo}
-              className="min-h-[42px] px-4 py-2 rounded-md border-2 border-[#14213D] bg-white hover:bg-[#F4EFE6] text-[#14213D] text-[13.5px] font-bold cursor-pointer transition-colors"
+              className="shrink-0 min-h-[34px] px-3 rounded-lg bg-[#E84A27] hover:bg-[#CF3D1D] text-white text-[12px] font-bold transition-colors cursor-pointer"
             >
-              Fill Demo Credentials
+              Auto-fill
             </button>
+          </div>
+
+          {/* Form */}
+          <form onSubmit={(e) => void handleSignIn(e)} noValidate className="space-y-4">
+            <div>
+              <label
+                htmlFor="login-email"
+                className="block text-[12px] font-semibold text-[#334155] mb-1.5"
+              >
+                Institutional email
+              </label>
+              <input
+                id="login-email"
+                type="email"
+                value={email}
+                onChange={(e) => {
+                  setEmail(e.target.value);
+                  if (error) setError(null);
+                }}
+                placeholder={active.email}
+                autoComplete="off"
+                className={`w-full min-h-[44px] px-3.5 rounded-xl border text-[15px] sm:text-[14px] font-mono text-[#0B132B] bg-white placeholder:text-[#94A3B8] focus:outline-none focus:ring-4 transition-all ${
+                  error && !email.trim()
+                    ? "border-[#B42318] bg-[#FEF3F2] focus:ring-[#B42318]/10"
+                    : "border-[#CBD5E1] focus:border-[#E84A27] focus:ring-[#E84A27]/12"
+                }`}
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <div>
+                <label
+                  htmlFor="login-persona"
+                  className="block text-[12px] font-semibold text-[#334155] mb-1.5"
+                >
+                  Full name
+                </label>
+                <input
+                  id="login-persona"
+                  type="text"
+                  value={personaName}
+                  onChange={(e) => {
+                    setPersonaName(e.target.value);
+                    if (error) setError(null);
+                  }}
+                  placeholder={active.name}
+                  autoComplete="off"
+                  className={`w-full min-h-[44px] px-3.5 rounded-xl border text-[15px] sm:text-[14px] text-[#0B132B] bg-white placeholder:text-[#94A3B8] focus:outline-none focus:ring-4 transition-all ${
+                    error && !personaName.trim()
+                      ? "border-[#B42318] bg-[#FEF3F2] focus:ring-[#B42318]/10"
+                      : "border-[#CBD5E1] focus:border-[#E84A27] focus:ring-[#E84A27]/12"
+                  }`}
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="login-id-code"
+                  className="block text-[12px] font-semibold text-[#334155] mb-1.5"
+                >
+                  ID code
+                </label>
+                <input
+                  id="login-id-code"
+                  type="text"
+                  value={idCode}
+                  onChange={(e) => {
+                    setIdCode(e.target.value);
+                    if (error) setError(null);
+                  }}
+                  placeholder={active.idCode}
+                  autoComplete="off"
+                  className={`w-full min-h-[44px] px-3.5 rounded-xl border text-[15px] sm:text-[14px] font-mono text-[#0B132B] bg-white placeholder:text-[#94A3B8] focus:outline-none focus:ring-4 transition-all ${
+                    error && !idCode.trim()
+                      ? "border-[#B42318] bg-[#FEF3F2] focus:ring-[#B42318]/10"
+                      : "border-[#CBD5E1] focus:border-[#E84A27] focus:ring-[#E84A27]/12"
+                  }`}
+                />
+              </div>
+            </div>
+
+            {error && (
+              <div
+                role="alert"
+                className="p-3.5 rounded-xl border border-[#B42318]/30 bg-[#FEF3F2] text-[13px] font-medium text-[#B42318] flex items-center justify-between gap-3"
+              >
+                <span>{error}</span>
+                {email.trim() && personaName.trim() && idCode.trim() && (
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={() => void handleSignIn()}
+                    className="shrink-0 px-2.5 py-1 rounded-lg border border-[#B42318] bg-white hover:bg-[#FEE4E2] text-[12px] font-bold text-[#B42318] cursor-pointer disabled:opacity-60"
+                  >
+                    Retry
+                  </button>
+                )}
+              </div>
+            )}
 
             <button
               type="submit"
               disabled={submitting}
-              className="min-h-[42px] flex-1 px-5 py-2 rounded-md bg-[#E84A27] hover:bg-[#CF3D1D] text-white text-[14px] font-bold border-2 border-[#0B132B] shadow-[3px_3px_0px_#0B132B] cursor-pointer transition-colors disabled:opacity-60"
+              className="w-full min-h-[48px] px-5 rounded-xl bg-[#0B132B] hover:bg-[#1E293B] text-white text-[15px] font-bold inline-flex items-center justify-center gap-2 transition-colors shadow-sm cursor-pointer disabled:opacity-60"
             >
-              {submitting ? "Signing in..." : `Sign in as ${active.label} →`}
+              <span>{submitting ? "Signing in…" : `Sign in as ${active.label}`}</span>
+              {!submitting && <ArrowRight className="w-4 h-4" />}
             </button>
-          </div>
-        </form>
+          </form>
+
+          {/* Existing session indicator */}
+          {!loggedOut && user && (
+            <div className="pt-4 border-t border-[#E2E8F0] flex items-center justify-between gap-2 text-[12.5px] text-[#64748B]">
+              <span>
+                Currently signed in as <strong className="text-[#0B132B]">{user.fullName}</strong>
+              </span>
+              <button
+                type="button"
+                onClick={logout}
+                className="font-semibold text-[#E84A27] hover:underline underline-offset-4 cursor-pointer"
+              >
+                Sign out
+              </button>
+            </div>
+          )}
+        </div>
+
+        <p className="text-center text-[12px] text-[#94A3B8]">
+          Demo environment · Synthetic <span className="font-mono">@example.org</span> accounts
+        </p>
       </div>
     </div>
   );
