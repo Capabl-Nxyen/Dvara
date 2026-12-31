@@ -1080,10 +1080,10 @@ export function Campus3DHome() {
 
   return (
     <div className="w-full bg-[#FAFAFA] text-[#0B132B]">
-      {/* SECTION 1A: Mobile-Only Hero (full 16:9 video uncropped + crisp dark editorial layout) */}
-      <section className="sm:hidden w-full bg-[#0B132B] text-white px-4 pt-3 pb-7">
-        {/* Full uncropped 16:9 anime campus video */}
-        <div className="relative w-full aspect-video rounded-2xl overflow-hidden border border-white/15 shadow-2xl bg-[#111C38]">
+      {/* SECTION 1A: Mobile-Only Hero (edge-to-edge uncropped 16:9 video + clean light editorial intro) */}
+      <section className="sm:hidden w-full bg-[#FAFAFA] text-[#0B132B] border-b border-[#E2E8F0]">
+        {/* Edge-to-edge uncropped 16:9 anime campus video */}
+        <div className="relative w-full aspect-video bg-[#0B132B] overflow-hidden">
           <video
             src="/dvara-hero.mp4"
             autoPlay
@@ -1093,29 +1093,24 @@ export function Campus3DHome() {
             preload="metadata"
             className="h-full w-full object-cover object-center"
           />
-          <div
-            aria-hidden="true"
-            className="absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-[#0B132B]/85 to-transparent"
-          />
-          <div className="absolute bottom-2.5 left-3 inline-flex items-center gap-1.5 rounded-full bg-[#0B132B]/75 backdrop-blur-sm border border-white/20 px-2.5 py-1 text-[10.5px] font-semibold text-white">
-            <span className="h-1.5 w-1.5 rounded-full bg-[#FB923C]" aria-hidden="true" />
-            <span>Every campus room. Tracked to the key.</span>
-          </div>
         </div>
 
-        {/* Crisp typography + CTAs */}
-        <div className="mt-5 text-left">
-          <h1 className="text-[44px] font-black tracking-tight leading-none text-white">
-            Dvara<span className="text-[#FB923C]">.</span>
+        {/* Clean light editorial text & actions */}
+        <div className="px-5 pt-5 pb-6 text-left">
+          <h1 className="text-[42px] font-black tracking-tight leading-none text-[#0B132B]">
+            Dvara<span className="text-[#E84A27]">.</span>
           </h1>
-          <p className="mt-2.5 text-[14.5px] leading-relaxed text-slate-300">
+          <p className="mt-2 text-[17px] font-bold tracking-tight text-[#0B132B]">
+            Every campus room. Tracked to the key.
+          </p>
+          <p className="mt-2 text-[14.5px] leading-relaxed text-[#475569]">
             Book classrooms without double-bookings, WhatsApp chases, or missing keys — from faculty approval to physical handover.
           </p>
 
           <div className="mt-5 flex flex-col gap-2.5">
             <Link
               href="/rooms"
-              className="min-h-[48px] px-5 rounded-xl bg-[#E84A27] active:bg-[#d13f20] text-white text-[15px] font-bold inline-flex items-center justify-center gap-2 shadow-lg"
+              className="min-h-[48px] px-5 rounded-lg bg-[#E84A27] active:bg-[#d13f20] text-white text-[15px] font-bold inline-flex items-center justify-center gap-2 shadow-sm"
             >
               <span>Open Room Register</span>
               <span aria-hidden="true">&rarr;</span>
@@ -1123,26 +1118,26 @@ export function Campus3DHome() {
             <button
               type="button"
               onClick={scrollToMap}
-              className="min-h-[46px] px-5 rounded-xl border border-white/25 bg-white/8 active:bg-white/15 text-white text-[14.5px] font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
+              className="min-h-[46px] px-5 rounded-lg border border-[#CBD5E1] bg-white active:bg-[#F1F5F9] text-[#0B132B] text-[14.5px] font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
             >
               <span>Explore 3D Campus Map</span>
               <span aria-hidden="true">&darr;</span>
             </button>
           </div>
 
-          {/* Compact proof strip */}
-          <div className="mt-5 grid grid-cols-3 gap-2 pt-4 border-t border-white/12 text-center">
-            <div className="rounded-xl bg-white/5 border border-white/10 py-2.5 px-2">
-              <p className="text-[16px] font-black text-white leading-none">7</p>
-              <p className="mt-1 text-[10.5px] font-medium text-slate-300">Rooms live</p>
+          {/* Clean hairline-separated proof row */}
+          <div className="mt-5 grid grid-cols-3 divide-x divide-[#E2E8F0] pt-4 border-t border-[#E2E8F0] text-center">
+            <div className="px-2">
+              <p className="text-[16px] font-black text-[#0B132B] leading-none">7</p>
+              <p className="mt-1 text-[11px] font-medium text-[#64748B]">Rooms live</p>
             </div>
-            <div className="rounded-xl bg-white/5 border border-white/10 py-2.5 px-2">
-              <p className="text-[16px] font-black text-[#FB923C] leading-none">6-digit</p>
-              <p className="mt-1 text-[10.5px] font-medium text-slate-300">Key handover</p>
+            <div className="px-2">
+              <p className="text-[16px] font-black text-[#E84A27] leading-none">6-digit</p>
+              <p className="mt-1 text-[11px] font-medium text-[#64748B]">Key handover</p>
             </div>
-            <div className="rounded-xl bg-white/5 border border-white/10 py-2.5 px-2">
-              <p className="text-[16px] font-black text-[#5EEAD4] leading-none">0</p>
-              <p className="mt-1 text-[10.5px] font-medium text-slate-300">Double books</p>
+            <div className="px-2">
+              <p className="text-[16px] font-black text-[#0F766E] leading-none">0</p>
+              <p className="mt-1 text-[11px] font-medium text-[#64748B]">Double books</p>
             </div>
           </div>
         </div>

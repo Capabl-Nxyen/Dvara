@@ -440,7 +440,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <header
             className={
               isHomePage
-                ? `bg-[#0B132B] sm:bg-transparent sticky sm:fixed top-0 left-0 right-0 z-40 transition-colors duration-300 ${
+                ? `bg-white border-b border-[#E2E8F0] sm:border-b-0 sm:bg-transparent sticky sm:fixed top-0 left-0 right-0 z-40 transition-colors duration-300 ${
                     scrolled
                       ? "sm:bg-white/95 sm:backdrop-blur-md sm:border-b sm:border-[#E2E8F0] sm:shadow-xs"
                       : "sm:bg-gradient-to-b sm:from-[#0B132B]/70 sm:via-[#0B132B]/30 sm:to-transparent"
@@ -474,21 +474,27 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 <Link
                   href="/"
                   className={`flex items-center gap-2.5 shrink-0 transition-colors ${
-                    isHomePage && !scrolled ? "text-white" : "text-white sm:text-[#0B132B]"
+                    isHomePage && !scrolled ? "text-[#0B132B] sm:text-white" : "text-[#0B132B]"
                   }`}
                 >
-                  <img
-                    src={isHomePage && !scrolled ? "/dvara-logo-light.png" : "/dvara-logo.png"}
-                    alt="Dvara"
-                    className={`h-7 sm:h-8 w-auto object-contain transition-all ${
-                      isHomePage && scrolled ? "hidden sm:block" : ""
-                    }`}
-                  />
-                  {isHomePage && scrolled && (
+                  {isHomePage && !scrolled ? (
+                    <>
+                      <img
+                        src="/dvara-logo.png"
+                        alt="Dvara"
+                        className="h-7 w-auto object-contain sm:hidden"
+                      />
+                      <img
+                        src="/dvara-logo-light.png"
+                        alt="Dvara"
+                        className="hidden sm:block h-8 w-auto object-contain"
+                      />
+                    </>
+                  ) : (
                     <img
-                      src="/dvara-logo-light.png"
+                      src="/dvara-logo.png"
                       alt="Dvara"
-                      className="h-7 w-auto object-contain sm:hidden"
+                      className="h-7 sm:h-8 w-auto object-contain transition-all"
                     />
                   )}
                   <span
@@ -540,7 +546,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               aria-label="Mobile navigation"
               className={`lg:hidden px-4 flex items-center justify-between gap-3 overflow-x-auto no-scrollbar ${
                 isHomePage
-                  ? "bg-[#0B132B] border-b border-white/10 sm:bg-[#0B132B]/40 sm:backdrop-blur-sm sm:border-white/15"
+                  ? "bg-white border-t border-[#E2E8F0] sm:border-t-0 sm:bg-[#0B132B]/40 sm:backdrop-blur-sm sm:border-b sm:border-white/15"
                   : "bg-white border-b border-[#E2E8F0]"
               }`}
             >
@@ -554,7 +560,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   key={item.href}
                   href={item.href}
                   className={`min-h-[38px] inline-flex items-center text-[11px] font-bold uppercase tracking-wider whitespace-nowrap shrink-0 ${
-                    isHomePage ? "text-white/90" : "text-[#0B132B]/80"
+                    isHomePage ? "text-[#0B132B]/80 sm:text-white/95" : "text-[#0B132B]/80"
                   }`}
                 >
                   {item.label}
