@@ -278,7 +278,7 @@ export function Campus3DHome() {
         }
       });
 
-      if (num !== null && status !== "landmark") {
+      if (num !== null) {
         const pinEl = document.createElement("div");
         pinEl.className = "iith-number-pin";
         const badgeEl = document.createElement("div");
